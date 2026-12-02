@@ -8,6 +8,12 @@
        class="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold px-4 py-2 rounded-lg flex items-center gap-2">
         <i class="fa-solid fa-file-csv"></i> Exporter inventaire
     </a>
+    @if(auth()->user()?->hasRole(['admin', 'super-admin']))
+    <a href="#new-stock" onclick="document.getElementById('new-stock').open = true"
+       class="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold px-4 py-2 rounded-lg flex items-center gap-2">
+        <i class="fa-solid fa-plus"></i> Nouveau magasin
+    </a>
+    @endif
     @can('stock.transfer')
     <a href="{{ route('stock.transfer') }}"
        class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-4 py-2 rounded-lg flex items-center gap-2">
@@ -76,6 +82,32 @@
     </div>
     @endif
 
+    {{-- Nouveau magasin (admin / super-admin) --}}
+    @if(auth()->user()?->hasRole(['admin', 'super-admin']))
+    <details id="new-stock" class="bg-white rounded-xl shadow-sm border border-emerald-200" @if($errors->has('name') || $errors->has('location') || $stocks->isEmpty()) open @endif>
+        <summary class="cursor-pointer px-4 py-3.5 font-semibold text-slate-800 flex items-center gap-2">
+            <i class="fa-solid fa-plus-circle text-emerald-600"></i> Créer un magasin
+        </summary>
+        <form method="POST" action="{{ route('stock.store-stock') }}" class="px-4 pb-4 grid grid-cols-1 sm:grid-cols-3 gap-3 sm:items-end">
+            @csrf
+            <div>
+                <label class="block text-sm font-bold text-slate-700 mb-1">Nom du magasin <span class="text-red-500">*</span></label>
+                <input type="text" name="name" required maxlength="100" value="{{ old('name') }}" placeholder="Ex : Economat"
+                       class="w-full px-3 py-2.5 border rounded-lg text-base {{ $errors->has('name') ? 'border-red-500' : 'border-slate-300' }} focus:outline-none focus:ring-2 focus:ring-emerald-400">
+                @error('name')<p class="text-xs text-red-600 mt-1">{{ $message }}</p>@enderror
+            </div>
+            <div>
+                <label class="block text-sm font-bold text-slate-700 mb-1">Emplacement</label>
+                <input type="text" name="location" maxlength="150" value="{{ old('location') }}" placeholder="Ex : Bâtiment A, rez-de-chaussée"
+                       class="w-full px-3 py-2.5 border border-slate-300 rounded-lg text-base focus:outline-none focus:ring-2 focus:ring-emerald-400">
+            </div>
+            <button type="submit" class="px-5 py-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold">
+                <i class="fa-solid fa-floppy-disk mr-1"></i> Créer le magasin
+            </button>
+            <p class="sm:col-span-3 text-xs text-slate-500">S'il n'y a encore aucun magasin de référence, le nouveau magasin le devient (stock initial, alertes, sorties cuisine). Vous pouvez changer ce lien plus bas.</p>
+        </form>
+    </details>
+    @endif
     {{-- ── Module Assignment Card ──────────────────────────────────────── --}}
     <div class="bg-white rounded-xl shadow-sm border border-slate-100">
         <div class="px-5 py-3 border-b border-slate-100 flex items-center justify-between">

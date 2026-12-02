@@ -103,6 +103,28 @@ class StockController extends Controller
 
     // ─── Assign a module to a stock ──────────────────────────────────────────
 
+    /** Nouveau magasin (admin / super-admin). */
+    public function storeStock(Request $request)
+    {
+        $this->ensureAdmin();
+        $data = $request->validate([
+            'name'     => 'required|string|max:100|unique:stocks,name',
+            'location' => 'nullable|string|max:150',
+        ], [
+            'name.required' => 'Donnez un nom au magasin.',
+            'name.unique'   => 'Un magasin porte déjà ce nom.',
+        ]);
+        $data['company_id'] = session('current_company_id') ?? \App\Models\Company::query()->value('id');
+        $stock = Stock::create($data);
+
+        // Premier magasin : il devient le magasin de référence (stock initial, alertes, sorties cuisine)
+        if (!Stock::forModule('catering')) {
+            $stock->update(['module' => 'catering']);
+        }
+
+        return redirect()->route('stock.index')->with('success', 'Magasin « ' . $stock->name . ' » créé.');
+    }
+
     public function assignModule(Request $request)
     {
         $this->perm('stock.assign-module');

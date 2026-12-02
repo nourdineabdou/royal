@@ -427,6 +427,7 @@ Route::middleware(['auth'])->group(function () {
         Route::get('/transfer',                [StockController::class, 'transfer'])->name('transfer');
         Route::post('/transfer',               [StockController::class, 'storeTransfer'])->name('storeTransfer');
         Route::post('/assign-module',          [StockController::class, 'assignModule'])->name('assign-module');
+        Route::post('/magasins',               [StockController::class, 'storeStock'])->name('store-stock');
         Route::get('/adjustments',             [StockController::class, 'adjustments'])->name('adjustments');
         Route::get('/stock-initial',           [StockController::class, 'initialStock'])->name('initial');
         Route::post('/adjustments',            [StockController::class, 'storeAdjustments'])->name('adjustments.store');
