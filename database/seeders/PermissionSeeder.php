@@ -368,6 +368,10 @@ class PermissionSeeder extends Seeder
             'purchases.orders.view', 'purchases.orders.create', 'purchases.orders.confirm',
             'purchases.orders.cancel', 'purchases.orders.validate-invoice',
             'purchases.stock-ruptures.view',
+            // Catalogue : nouveaux produits, emballages (et codes-barres) ; unités au besoin. Pas de suppression.
+            'products.view', 'products.create', 'products.edit',
+            'packagings.view', 'packagings.create', 'packagings.edit',
+            'units.view', 'units.create',
             'stock.view', 'stock.movements.view', 'stock.movements.all',
             // Sorties vers les cuisines : approuve (et corrige au besoin) avant la remise au cuisinier
             'kitchen.requests.approve',
