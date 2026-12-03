@@ -13,8 +13,9 @@ use Illuminate\Database\Seeder;
  *     php artisan migrate --force
  *     php artisan db:seed --class=DeploiementSeeder --force
  *
- * Relançable sans risque : chaque seeder ne crée que ce qui manque (rien n'est supprimé,
- * aucun stock n'est touché, les mots de passe déjà choisis sont conservés).
+ * Relançable sans risque : le catalogue actualise les noms des produits reconnus
+ * (par référence ou ancien nom), sans supprimer de données ni toucher aux stocks.
+ * Les autres données manquantes sont créées et les mots de passe choisis sont conservés.
  *
  *  1. Rôles et permissions (magasinier, acheteur, responsable des achats, cuisinier…)
  *  2. Données de référence : unités, emballages, catégories…

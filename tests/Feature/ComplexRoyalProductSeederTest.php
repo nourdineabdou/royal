@@ -83,7 +83,7 @@ class ComplexRoyalProductSeederTest extends TestCase
         });
     }
 
-    public function test_it_adds_missing_catalog_data_without_removing_or_overwriting_existing_data(): void
+    public function test_it_adds_catalog_data_and_only_updates_existing_product_names(): void
     {
         $oldUnit = Unit::create(['name' => 'Kilogramme', 'symbol' => 'old']);
         $oldCategory = ProductCategory::create(['name' => 'Ancienne catégorie']);
@@ -152,7 +152,7 @@ class ComplexRoyalProductSeederTest extends TestCase
         $this->assertSame(12.0, (float) DB::table('stock_movements')->value('quantity'));
 
         $existingCatalogProduct->refresh();
-        $this->assertSame('Riz cassé personnalisé', $existingCatalogProduct->name);
+        $this->assertSame('Riz cassé', $existingCatalogProduct->name);
         $this->assertTrue($existingCatalogProduct->is_bulk);
         $this->assertSame($oldUnit->id, $existingCatalogProduct->unit_id);
         $this->assertSame($oldCategory->id, $existingCatalogProduct->product_category_id);
@@ -169,6 +169,38 @@ class ComplexRoyalProductSeederTest extends TestCase
             ->value('quantity'));
         $this->assertSame(1.0, (float) ProductPackaging::where('product_id', $forks->id)
             ->whereHas('packaging', fn ($query) => $query->where('name', 'Pièce'))
+            ->value('quantity'));
+    }
+
+    public function test_it_renames_legacy_catalog_names_without_creating_duplicates_or_changing_stock(): void
+    {
+        $unit = Unit::create(['name' => 'Gramme', 'symbol' => 'g']);
+        $product = Product::create([
+            'name' => 'Quaker',
+            'unit_id' => $unit->id,
+        ]);
+        $stockId = DB::table('stocks')->insertGetId([
+            'name' => 'Stock de test',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('stock_items')->insert([
+            'stock_id' => $stockId,
+            'product_id' => $product->id,
+            'quantity' => 8,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->seed(ComplexRoyalProductSeeder::class);
+        $this->seed(ComplexRoyalProductSeeder::class);
+
+        $product->refresh();
+        $this->assertSame('Quaker boite', $product->name);
+        $this->assertSame(95, Product::count());
+        $this->assertSame(8.0, (float) DB::table('stock_items')
+            ->where('stock_id', $stockId)
+            ->where('product_id', $product->id)
             ->value('quantity'));
     }
 }
