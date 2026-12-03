@@ -8,6 +8,7 @@ use App\Models\ProductCategory;
 use App\Models\ProductPackaging;
 use App\Models\Unit;
 use Database\Seeders\ComplexRoyalProductSeeder;
+use Database\Seeders\ProductNameUpdateSeeder;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -202,5 +203,25 @@ class ComplexRoyalProductSeederTest extends TestCase
             ->where('stock_id', $stockId)
             ->where('product_id', $product->id)
             ->value('quantity'));
+    }
+
+    public function test_name_update_seeder_only_renames_existing_products(): void
+    {
+        $unit = Unit::create(['name' => 'Gramme', 'symbol' => 'g']);
+        $product = Product::create([
+            'name' => 'Quaker',
+            'unit_id' => $unit->id,
+        ]);
+        $initialProductCount = Product::count();
+
+        $this->seed(ProductNameUpdateSeeder::class);
+
+        $product->refresh();
+        $this->assertSame('Quaker boite', $product->name);
+        $this->assertSame($initialProductCount, Product::count());
+        $this->assertDatabaseMissing('products', ['reference' => 'CR-002']);
+        $this->assertSame(1, Unit::count());
+        $this->assertSame(0, ProductCategory::count());
+        $this->assertSame(0, Packaging::count());
     }
 }
