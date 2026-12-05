@@ -162,7 +162,7 @@
                 <select name="employee_id" required class="w-full border rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-teal-400">
                     <option value="">-- Choisir --</option>
                     @foreach($employees as $emp)
-                    <option value="{{ $emp->id }}">{{ $emp->full_name }}</option>
+                    <option value="{{ $emp->id }}">{{ $emp->select_label }}</option>
                     @endforeach
                 </select>
             </div>

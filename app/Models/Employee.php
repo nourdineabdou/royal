@@ -73,6 +73,57 @@ class Employee extends Model
 
     public function getFullNameAttribute()
     {
-        return $this->first_name . ' ' . $this->last_name;
+        return trim($this->first_name . ' ' . $this->last_name);
+    }
+
+    /**
+     * Libellé distinctif pour les listes déroulantes : plusieurs employés portent le
+     * même prénom (parfois sans nom de famille), on ajoute donc l'ID, le poste et le téléphone.
+     */
+    public function getSelectLabelAttribute(): string
+    {
+        $parts = [$this->full_name, '#' . $this->id];
+        if ($this->relationLoaded('jobTitle') && $this->jobTitle) {
+            $parts[] = $this->jobTitle->name;
+        }
+        if ($this->phone) {
+            $parts[] = $this->phone;
+        }
+
+        return implode(' · ', $parts);
+    }
+
+    /**
+     * Recherche souple : chaque mot saisi doit se retrouver dans le prénom, le nom
+     * ou le téléphone, dans n'importe quel ordre (majuscules/accents ignorés par la
+     * collation). « #12 » cherche l'employé n°12 ; le téléphone est comparé sans espaces.
+     */
+    public function scopeSearch($query, ?string $term)
+    {
+        $term = trim((string) $term);
+        if ($term === '') {
+            return $query;
+        }
+
+        $table = $this->getTable();
+        foreach (preg_split('/\s+/u', $term) as $word) {
+            $like   = '%' . addcslashes($word, '\\%_') . '%';
+            $digits = preg_replace('/\D+/', '', $word);
+
+            $query->where(function ($q) use ($table, $like, $word, $digits) {
+                $q->where("$table.first_name", 'like', $like)
+                  ->orWhere("$table.last_name", 'like', $like)
+                  ->orWhere("$table.phone", 'like', $like);
+
+                if (strlen($digits) >= 3) {
+                    $q->orWhereRaw("REPLACE(REPLACE(REPLACE($table.phone, ' ', ''), '-', ''), '.', '') LIKE ?", ['%' . $digits . '%']);
+                }
+                if (preg_match('/^#(\d+)$/', $word, $m)) {
+                    $q->orWhere("$table.id", (int) $m[1]);
+                }
+            });
+        }
+
+        return $query;
     }
 }

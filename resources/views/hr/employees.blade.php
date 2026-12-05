@@ -18,9 +18,10 @@
 {{-- FILTRES --}}
 <form method="GET" class="bg-white rounded-xl shadow p-4 mb-6 grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
     <div>
-        <label class="block text-xs font-medium text-gray-600 mb-1">Nom</label>
-        <input type="text" name="name" value="{{ $name }}" placeholder="Prénom ou nom..."
-               class="w-full border rounded-lg px-3 py-2 text-sm">
+        <label class="block text-xs font-medium text-gray-600 mb-1">Rechercher</label>
+        <input type="search" name="q" value="{{ $search }}" placeholder="Nom, prénom, téléphone ou #N°"
+               class="w-full border rounded-lg px-3 py-2 text-sm" autofocus>
+        <p class="text-[11px] text-gray-400 mt-1">Ex. : « samba », « ba modou », « 4455 », « #57 »</p>
     </div>
     <div>
         <label class="block text-xs font-medium text-gray-600 mb-1">Poste</label>
@@ -32,15 +33,18 @@
         </select>
     </div>
     <div>
-        <label class="block text-xs font-medium text-gray-600 mb-1">Téléphone</label>
-        <input type="text" name="phone" value="{{ $phone }}" placeholder="Rechercher un numéro..."
-               class="w-full border rounded-lg px-3 py-2 text-sm">
+        <label class="block text-xs font-medium text-gray-600 mb-1">Statut</label>
+        <select name="status" class="w-full border rounded-lg px-3 py-2 text-sm">
+            <option value="">Tous</option>
+            <option value="active" {{ $status === 'active' ? 'selected' : '' }}>Actifs</option>
+            <option value="inactive" {{ $status === 'inactive' ? 'selected' : '' }}>Inactifs</option>
+        </select>
     </div>
     <div class="flex gap-2">
         <button type="submit" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg text-sm font-medium">
-            <i class="fas fa-filter mr-1"></i> Filtrer
+            <i class="fas fa-search mr-1"></i> Rechercher
         </button>
-        @if($jobTitleId || $phone || $name)
+        @if($jobTitleId || $search !== '' || $status)
         <a href="{{ route('hr.employees') }}" class="border rounded-lg px-4 py-2 text-sm text-gray-600 hover:bg-gray-50">
             Réinitialiser
         </a>
@@ -70,11 +74,11 @@
                     <td class="px-4 py-3">
                         <div class="flex items-center gap-3">
                             <div class="w-8 h-8 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-700 font-bold text-xs">
-                                {{ strtoupper(substr($emp->first_name,0,1).substr($emp->last_name,0,1)) }}
+                                {{ mb_strtoupper(mb_substr($emp->first_name,0,1).mb_substr($emp->last_name ?? '',0,1)) }}
                             </div>
                             <div>
                                 <p class="font-medium text-gray-800">{{ $emp->full_name }}</p>
-                                <p class="text-xs text-gray-400">ID #{{ $emp->id }}</p>
+                                <p class="text-xs text-gray-400">N° #{{ $emp->id }}</p>
                             </div>
                         </div>
                     </td>
@@ -115,7 +119,7 @@
                     </td>
                 </tr>
                 @empty
-                <tr><td colspan="7" class="text-center py-10 text-gray-400">Aucun employé.</td></tr>
+                <tr><td colspan="8" class="text-center py-10 text-gray-400">Aucun employé trouvé.</td></tr>
                 @endforelse
             </tbody>
         </table>
@@ -137,8 +141,8 @@
                 <input name="first_name" required class="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-400">
             </div>
             <div class="col-span-1">
-                <label class="block text-xs font-medium text-gray-600 mb-1">Nom *</label>
-                <input name="last_name" required class="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-400">
+                <label class="block text-xs font-medium text-gray-600 mb-1">Nom</label>
+                <input name="last_name" placeholder="Facultatif" class="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-400">
             </div>
             <div class="col-span-2 grid grid-cols-2 gap-4">
                 <div>
@@ -197,8 +201,8 @@
                 <input id="ef_first_name" name="first_name" required class="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400">
             </div>
             <div class="col-span-1">
-                <label class="block text-xs font-medium text-gray-600 mb-1">Nom *</label>
-                <input id="ef_last_name" name="last_name" required class="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400">
+                <label class="block text-xs font-medium text-gray-600 mb-1">Nom</label>
+                <input id="ef_last_name" name="last_name" placeholder="Facultatif" class="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400">
             </div>
             <div class="col-span-2 grid grid-cols-2 gap-4">
                 <div>

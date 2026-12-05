@@ -256,6 +256,7 @@ Route::middleware(['auth'])->group(function () {
         Route::get('/advances', [HRController::class, 'advances'])->name('advances');
         Route::post('/advances', [HRController::class, 'storeAdvance'])->name('advances.store');
         Route::post('/advances/{advance}/approve', [HRController::class, 'approveAdvance'])->name('advances.approve');
+        Route::post('/advances/{advance}/cancel', [HRController::class, 'cancelAdvance'])->name('advances.cancel');
     });
 
     // POS Routes

@@ -102,8 +102,8 @@
                 <label class="block text-xs font-medium text-gray-600 mb-1">Employé *</label>
                 <select name="employee_id" required class="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400">
                     <option value="">-- Choisir --</option>
-                    @foreach(\App\Models\Employee::where('status','active')->orderBy('first_name')->get() as $emp)
-                    <option value="{{ $emp->id }}">{{ $emp->full_name }}</option>
+                    @foreach(\App\Models\Employee::with('jobTitle')->where('status','active')->orderBy('first_name')->orderBy('last_name')->orderBy('id')->get() as $emp)
+                    <option value="{{ $emp->id }}">{{ $emp->select_label }}</option>
                     @endforeach
                 </select>
             </div>

@@ -40,9 +40,9 @@
         <label class="block text-xs font-medium text-gray-600 mb-1">Année</label>
         <input name="year" type="number" value="{{ $year }}" class="w-full border rounded-lg px-3 py-2 text-sm">
     </div>
-    <div>
-        <label class="block text-xs font-medium text-gray-600 mb-1">Nom</label>
-        <input type="text" name="name" value="{{ $name }}" placeholder="Prénom ou nom..."
+    <div class="md:col-span-2">
+        <label class="block text-xs font-medium text-gray-600 mb-1">Rechercher un employé</label>
+        <input type="search" name="q" value="{{ $search }}" placeholder="Nom, prénom, téléphone ou #N°"
                class="w-full border rounded-lg px-3 py-2 text-sm">
     </div>
     <div>
@@ -54,16 +54,11 @@
             @endforeach
         </select>
     </div>
-    <div>
-        <label class="block text-xs font-medium text-gray-600 mb-1">Téléphone</label>
-        <input type="text" name="phone" value="{{ $phone }}" placeholder="Rechercher un numéro..."
-               class="w-full border rounded-lg px-3 py-2 text-sm">
-    </div>
     <div class="flex gap-2">
         <button type="submit" class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-medium">
-            <i class="fas fa-filter mr-1"></i> Filtrer
+            <i class="fas fa-search mr-1"></i> Afficher
         </button>
-        @if($jobTitleId || $phone || $name)
+        @if($jobTitleId || $search !== '')
         <a href="{{ route('hr.payroll') }}?month={{ $month }}&year={{ $year }}" class="border rounded-lg px-4 py-2 text-sm text-gray-600 hover:bg-gray-50">
             Réinitialiser
         </a>
@@ -71,9 +66,6 @@
     </div>
 </form>
 
-@if(session('success'))
-<div class="mb-4 bg-emerald-50 border border-emerald-200 text-emerald-700 px-4 py-3 rounded-xl text-sm">{{ session('success') }}</div>
-@endif
 @if($errors->any())
 <div class="mb-4 bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-sm" role="alert">
     <p class="font-semibold">Vérifiez les informations saisies :</p>
@@ -86,10 +78,25 @@
 @endif
 
 {{-- Summary bar (calculé sur l'ensemble filtré, pas seulement la page affichée) --}}
-<div class="grid grid-cols-3 gap-4 mb-5">
+@php $paidGap = round((float) $totalNetOfPaid - (float) $totalPaid, 2); @endphp
+<div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-5">
     <div class="bg-indigo-50 rounded-xl p-4 border border-indigo-100">
-        <p class="text-xs text-indigo-500 font-medium">Masse salariale nette</p>
+        <p class="text-xs text-indigo-500 font-medium">Masse salariale nette (dû)</p>
         <p class="text-2xl font-bold text-indigo-700 mt-1">{{ number_format($totalNet,0,',',' ') }} MRU</p>
+        <p class="text-[11px] text-indigo-400 mt-1">Somme des nets théoriques des fiches</p>
+    </div>
+    <div class="bg-emerald-50 rounded-xl p-4 border border-emerald-100">
+        <p class="text-xs text-emerald-600 font-medium">Salaires réellement versés</p>
+        <p class="text-2xl font-bold text-emerald-700 mt-1">{{ number_format($totalPaid,0,',',' ') }} MRU</p>
+        <p class="text-[11px] mt-1 {{ $paidGap != 0 ? 'text-red-600 font-semibold' : 'text-emerald-500' }}">
+            @if($paidGap > 0)
+                {{ number_format($paidGap,0,',',' ') }} MRU de moins que le net des fiches payées
+            @elseif($paidGap < 0)
+                {{ number_format(-$paidGap,0,',',' ') }} MRU de plus que le net des fiches payées
+            @else
+                Conforme au net des fiches payées
+            @endif
+        </p>
     </div>
     <div class="bg-green-50 rounded-xl p-4 border border-green-100">
         <p class="text-xs text-green-600 font-medium">Fiches payées</p>
@@ -100,6 +107,53 @@
         <p class="text-2xl font-bold text-amber-700 mt-1">{{ $pendCount }}</p>
     </div>
 </div>
+
+{{-- Employés actifs sans fiche ce mois (ex. ajoutés après la génération de la paie) --}}
+@if($missingEmployees->isNotEmpty())
+<section class="bg-amber-50 border border-amber-200 rounded-xl p-5 mb-6">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+            <h2 class="font-bold text-amber-800">
+                <i class="fas fa-user-clock mr-1"></i>
+                {{ $missingEmployees->count() }} employé(s) actif(s) sans fiche de paie pour {{ \Carbon\Carbon::createFromDate($year, $month, 1)->translatedFormat('F Y') }}
+            </h2>
+            <p class="text-sm text-amber-700 mt-1">Ils ont probablement été ajoutés après la génération de la paie. Générez leur fiche pour qu'ils apparaissent ci-dessous.</p>
+        </div>
+        @can('hr.payroll.generate')
+        <form method="POST" action="{{ route('hr.payroll.generate') }}"
+              onsubmit="return confirm('Générer les fiches manquantes pour ce mois ?')">
+            @csrf
+            <input type="hidden" name="month" value="{{ $month }}">
+            <input type="hidden" name="year" value="{{ $year }}">
+            <button type="submit" class="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-lg text-sm font-medium">
+                <i class="fas fa-cogs mr-1"></i> Générer les fiches manquantes
+            </button>
+        </form>
+        @endcan
+    </div>
+    <div class="mt-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
+        @foreach($missingEmployees as $me)
+        <div class="bg-white rounded-lg border border-amber-100 px-3 py-2 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+                <p class="font-medium text-gray-800 text-sm truncate">{{ $me->full_name }} <span class="text-xs text-gray-400">#{{ $me->id }}</span></p>
+                <p class="text-xs text-gray-500 truncate">{{ $me->jobTitle->name ?? '—' }}{{ $me->phone ? ' · '.$me->phone : '' }}</p>
+            </div>
+            @can('hr.payroll.generate')
+            <form method="POST" action="{{ route('hr.payroll.generate') }}">
+                @csrf
+                <input type="hidden" name="month" value="{{ $month }}">
+                <input type="hidden" name="year" value="{{ $year }}">
+                <input type="hidden" name="employee_id" value="{{ $me->id }}">
+                <button type="submit" class="text-xs bg-amber-100 hover:bg-amber-200 text-amber-800 px-2 py-1 rounded-lg whitespace-nowrap">
+                    Générer sa fiche
+                </button>
+            </form>
+            @endcan
+        </div>
+        @endforeach
+    </div>
+</section>
+@endif
 
 @can('hr.payroll.generate')
 <section class="bg-white rounded-xl shadow p-5 mb-6">
@@ -117,7 +171,7 @@
             <select id="adjustment_employee" name="employee_id" required class="w-full border rounded-lg px-3 py-2 text-sm">
                 <option value="">Choisir un employé</option>
                 @foreach($employees as $employee)
-                <option value="{{ $employee->id }}" {{ old('employee_id') == $employee->id ? 'selected' : '' }}>{{ $employee->full_name }}</option>
+                <option value="{{ $employee->id }}" {{ old('employee_id') == $employee->id ? 'selected' : '' }}>{{ $employee->select_label }}</option>
                 @endforeach
             </select>
         </div>
@@ -164,6 +218,7 @@
                     <th class="px-4 py-3 text-right">Déductions</th>
                     <th class="px-4 py-3 text-right">Avances</th>
                     <th class="px-4 py-3 text-right">Net à payer</th>
+                    <th class="px-4 py-3 text-right">Réellement versé</th>
                     <th class="px-4 py-3 text-center">Statut</th>
                     <th class="px-4 py-3 text-center">Action</th>
                 </tr>
@@ -172,14 +227,27 @@
                 @forelse($payrolls as $p)
                 <tr class="hover:bg-gray-50">
                     <td class="px-4 py-3">
-                        <p class="font-medium text-gray-800">{{ $p->employee->full_name ?? '—' }}</p>
-                        <p class="text-xs text-gray-400">{{ $p->employee->jobTitle->name ?? '' }}</p>
+                        <p class="font-medium text-gray-800">{{ $p->employee->full_name ?? '—' }} <span class="text-xs text-gray-400 font-normal">#{{ $p->employee_id }}</span></p>
+                        <p class="text-xs text-gray-400">{{ $p->employee->jobTitle->name ?? '' }}{{ $p->employee?->phone ? ' · '.$p->employee->phone : '' }}</p>
                     </td>
                     <td class="px-4 py-3 text-right font-mono text-gray-700">{{ number_format($p->base_salary,0,',',' ') }}</td>
                     <td class="px-4 py-3 text-right text-green-600 font-mono">+{{ number_format($p->bonus,0,',',' ') }}</td>
                     <td class="px-4 py-3 text-right text-red-500 font-mono">-{{ number_format($p->deduction,0,',',' ') }}</td>
                     <td class="px-4 py-3 text-right text-orange-500 font-mono">-{{ number_format($p->advance_deduction,0,',',' ') }}</td>
                     <td class="px-4 py-3 text-right font-bold text-indigo-700 font-mono">{{ number_format($p->net_salary,0,',',' ') }} MRU</td>
+                    <td class="px-4 py-3 text-right font-mono">
+                        @if($p->status === 'paid' && $p->amount_paid !== null)
+                            @php $gap = round((float) $p->net_salary - (float) $p->amount_paid, 2); @endphp
+                            <span class="font-bold text-emerald-700">{{ number_format($p->amount_paid,0,',',' ') }} MRU</span>
+                            @if($gap != 0)
+                            <p class="text-xs {{ $gap > 0 ? 'text-red-600' : 'text-amber-600' }}">
+                                {{ $gap > 0 ? 'Reste dû : ' : 'En plus : ' }}{{ number_format(abs($gap),0,',',' ') }}
+                            </p>
+                            @endif
+                        @else
+                            <span class="text-gray-300">—</span>
+                        @endif
+                    </td>
                     <td class="px-4 py-3 text-center">
                         <span class="inline-block text-xs px-2 py-0.5 rounded-full font-medium
                             {{ $p->status === 'paid' ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700' }}">
@@ -193,7 +261,7 @@
                         <div class="flex items-center justify-center gap-2 flex-wrap">
                             @if($p->status === 'pending')
                             @can('hr.payroll.mark-paid')
-                            <button type="button" onclick="openPayModal({{ $p->id }}, '{{ $p->employee->full_name ?? '' }}', '{{ number_format($p->net_salary,0,',',' ') }}')"
+                            <button type="button" onclick='openPayModal({{ $p->id }}, @json($p->employee->full_name ?? ""), {{ (float) $p->net_salary }}, {{ $p->status === "paid" ? "true" : "false" }})'
                                     class="text-xs bg-green-500 hover:bg-green-600 text-white px-3 py-1 rounded-lg">
                                 Marquer payé
                             </button>
@@ -202,7 +270,7 @@
                             <p class="text-xs text-gray-400 mt-0.5">{{ $p->paymentType->name }}</p>
                             @else
                             @can('hr.payroll.mark-paid')
-                            <button type="button" onclick="openPayModal({{ $p->id }}, '{{ $p->employee->full_name ?? '' }}', '{{ number_format($p->net_salary,0,',',' ') }}')"
+                            <button type="button" onclick='openPayModal({{ $p->id }}, @json($p->employee->full_name ?? ""), {{ (float) $p->net_salary }}, {{ $p->status === "paid" ? "true" : "false" }})'
                                     class="text-xs bg-amber-100 hover:bg-amber-200 text-amber-700 px-3 py-1 rounded-lg" title="Mode de paiement non renseigné — absent de la comptabilité">
                                 <i class="fas fa-triangle-exclamation mr-1"></i>Renseigner le paiement
                             </button>
@@ -218,7 +286,7 @@
                     </td>
                 </tr>
                 @empty
-                <tr><td colspan="8" class="text-center py-10 text-gray-400">Aucune fiche de paie. Cliquez sur "Générer paie".</td></tr>
+                <tr><td colspan="9" class="text-center py-10 text-gray-400">Aucune fiche de paie trouvée. Cliquez sur "Générer paie".</td></tr>
                 @endforelse
             </tbody>
         </table>
@@ -287,6 +355,13 @@
                     @endforeach
                 </select>
             </div>
+            <div id="payAmountWrap">
+                <label class="block text-xs font-medium text-gray-600 mb-1">Montant réellement versé (MRU) *</label>
+                <input id="payAmountPaid" name="amount_paid" type="number" min="0" step="0.01" required
+                       oninput="updatePayGap()"
+                       class="w-full border rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-green-400">
+                <p id="payGap" class="text-xs mt-1 text-gray-400">Par défaut : le net à payer. Modifiez si le salarié a reçu un autre montant.</p>
+            </div>
             <div class="flex justify-end gap-3 pt-2">
                 <button type="button" onclick="document.getElementById('modalPay').classList.add('hidden')"
                         class="px-4 py-2 text-sm border rounded-lg text-gray-600 hover:bg-gray-50">Annuler</button>
@@ -298,11 +373,27 @@
 
 @push('scripts')
 <script>
-function openPayModal(payrollId, employeeName, amount) {
+let payNet = 0;
+const fmtMru = n => Math.round(n).toLocaleString('fr-FR');
+function openPayModal(payrollId, employeeName, net, alreadyPaid) {
+    payNet = Number(net) || 0;
     document.getElementById('payForm').action = '/hr/payroll/' + payrollId + '/paid';
     document.getElementById('payEmployeeName').textContent = employeeName;
-    document.getElementById('payAmount').textContent = amount;
+    document.getElementById('payAmount').textContent = fmtMru(payNet);
+    // Fiche déjà payée (mode de paiement à compléter) : le montant versé est déjà connu.
+    const wrap = document.getElementById('payAmountWrap'), input = document.getElementById('payAmountPaid');
+    wrap.classList.toggle('hidden', !!alreadyPaid);
+    input.disabled = !!alreadyPaid;
+    input.value = payNet;
+    updatePayGap();
     document.getElementById('modalPay').classList.remove('hidden');
+}
+function updatePayGap() {
+    const paid = Number(document.getElementById('payAmountPaid').value) || 0;
+    const gap = Math.round((payNet - paid) * 100) / 100, el = document.getElementById('payGap');
+    if (gap > 0)      { el.textContent = 'Reste dû au salarié : ' + fmtMru(gap) + ' MRU'; el.className = 'text-xs mt-1 text-red-600 font-semibold'; }
+    else if (gap < 0) { el.textContent = 'Versé en plus du net : ' + fmtMru(-gap) + ' MRU'; el.className = 'text-xs mt-1 text-amber-600 font-semibold'; }
+    else              { el.textContent = 'Conforme au net à payer.'; el.className = 'text-xs mt-1 text-emerald-600'; }
 }
 </script>
 @endpush

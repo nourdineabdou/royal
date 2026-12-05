@@ -108,7 +108,7 @@
                 <select name="employee_id" required class="w-full border rounded-lg px-3 py-2 text-sm">
                     <option value="">— Choisir —</option>
                     @foreach($employees as $e)
-                    <option value="{{ $e->id }}">{{ $e->full_name }}</option>
+                    <option value="{{ $e->id }}">{{ $e->select_label }}</option>
                     @endforeach
                 </select>
                 <p class="text-xs text-gray-400 mt-1">S'il a déjà un contrat actif, il sera automatiquement clôturé (renouvellement).</p>

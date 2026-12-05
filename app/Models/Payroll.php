@@ -12,7 +12,7 @@ class Payroll extends Model
     protected $fillable = [
         'company_id', 'employee_id', 'month', 'year',
         'base_salary', 'bonus', 'deduction', 'advance_deduction', 'payment_type_id',
-        'net_salary', 'status', 'paid_at',
+        'net_salary', 'amount_paid', 'status', 'paid_at',
     ];
 
     protected $casts = [
@@ -21,6 +21,7 @@ class Payroll extends Model
         'deduction' => 'decimal:2',
         'advance_deduction' => 'decimal:2',
         'net_salary' => 'decimal:2',
+        'amount_paid' => 'decimal:2',
         'paid_at' => 'datetime',
     ];
 
@@ -32,5 +33,19 @@ class Payroll extends Model
     public function paymentType()
     {
         return $this->belongsTo(PaymentType::class);
+    }
+
+    public function advanceDeductions()
+    {
+        return $this->hasMany(AdvanceDeduction::class);
+    }
+
+    /** Net théorique : base + bonus − déductions − retenues d'avance (jamais négatif). */
+    public function computeNet(?float $advanceDeduction = null): float
+    {
+        $advanceDeduction ??= (float) $this->advance_deduction;
+
+        return max(0, round((float) $this->base_salary + (float) $this->bonus
+            - (float) $this->deduction - $advanceDeduction, 2));
     }
 }

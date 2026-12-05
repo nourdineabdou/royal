@@ -49,6 +49,8 @@ class HRController extends Controller
             ->where('month', $currentMonth)->where('year', $currentYear)->count();
         $totalPayrollAmount = Payroll::where('month', $currentMonth)
             ->where('year', $currentYear)->sum('net_salary');
+        $totalPaidAmount = Payroll::where('status', 'paid')->where('month', $currentMonth)
+            ->where('year', $currentYear)->sum('amount_paid');
 
         // Présence aujourd'hui
         $presentToday = Attendance::where('date', $today)->where('status', 'present')->count();
@@ -101,7 +103,7 @@ class HRController extends Controller
         return view('hr.dashboard', compact(
             'totalEmployees', 'activeEmployees', 'inactiveEmployees', 'totalJobTitles',
             'pendingLeaves', 'approvedLeavesMonth', 'leavesToday',
-            'payrollsPending', 'payrollsPaid', 'totalPayrollAmount',
+            'payrollsPending', 'payrollsPaid', 'totalPayrollAmount', 'totalPaidAmount',
             'presentToday', 'absentToday', 'lateToday',
             'pendingAdvances', 'pendingAdvancesAmount',
             'expiredContracts',
@@ -138,7 +140,7 @@ class HRController extends Controller
         $expiredCount = \App\Models\EmployeeContract::where('status', 'active')->whereNotNull('end_date')
             ->whereDate('end_date', '<', now())->count();
 
-        $employees = Employee::orderBy('first_name')->get();
+        $employees = Employee::with('jobTitle')->orderBy('first_name')->orderBy('last_name')->orderBy('id')->get();
 
         return view('hr.contracts', compact('contracts', 'employees', 'status', 'endingSoonCount', 'expiredCount'));
     }
@@ -182,26 +184,22 @@ class HRController extends Controller
         $this->perm('hr.employees.view');
 
         $jobTitleId = $request->query('job_title_id');
-        $phone      = $request->query('phone');
-        $name       = $request->query('name');
+        $status     = $request->query('status');
+        // « q » : recherche unique (nom, prénom, téléphone, #ID) ; anciens liens « name »/« phone » acceptés.
+        $search     = trim((string) $request->query('q', $request->query('name', $request->query('phone', ''))));
 
         $employees = Employee::with(['jobTitle', 'site', 'documents'])
             ->when($jobTitleId, fn ($q, $v) => $q->where('job_title_id', $v))
-            ->when($phone, fn ($q, $v) => $q->where('phone', 'like', '%' . $v . '%'))
-            ->when($name, function ($q, $v) {
-                $q->where(function ($q2) use ($v) {
-                    $q2->where('first_name', 'like', '%' . $v . '%')
-                       ->orWhere('last_name', 'like', '%' . $v . '%');
-                });
-            })
-            ->latest()
-            ->paginate(15)
+            ->when(in_array($status, ['active', 'inactive'], true), fn ($q) => $q->where('status', $status))
+            ->search($search)
+            ->orderBy('first_name')->orderBy('last_name')->orderBy('id')
+            ->paginate(25)
             ->withQueryString();
 
         $jobTitles = JobTitle::orderBy('name')->get();
         $sites = Site::orderBy('name')->get();
 
-        return view('hr.employees', compact('employees', 'jobTitles', 'sites', 'jobTitleId', 'phone', 'name'));
+        return view('hr.employees', compact('employees', 'jobTitles', 'sites', 'jobTitleId', 'search', 'status'));
     }
 
     /**
@@ -264,15 +262,32 @@ class HRController extends Controller
             'job_title_id' => 'required|exists:job_titles,id',
             'site_id'      => 'nullable|exists:sites,id',
             'first_name'   => 'required|string|max:100',
-            'last_name'    => 'required|string|max:100',
+            'last_name'    => 'nullable|string|max:100',
             'phone'        => 'nullable|string|max:30',
             'address'      => 'nullable|string|max:255',
             'hire_date'    => 'required|date',
             'salary_base'  => 'nullable|numeric|min:0',
             'status'       => 'required|in:active,inactive',
         ]);
-        Employee::create($validated);
-        return redirect()->route('hr.employees')->with('success', 'Employé ajouté avec succès.');
+        $validated['last_name'] = $validated['last_name'] ?? '';
+        $employee = Employee::create($validated);
+
+        $message = 'Employé ajouté avec succès (#' . $employee->id . ').';
+        $homonyms = Employee::where('id', '!=', $employee->id)
+            ->where('first_name', $employee->first_name)
+            ->where('last_name', $employee->last_name ?? '')
+            ->pluck('id');
+        if ($homonyms->isNotEmpty()) {
+            $message .= ' Attention : même nom que l\'employé ' . $homonyms->map(fn ($id) => '#' . $id)->implode(', ')
+                . ' — vérifiez qu\'il ne s\'agit pas d\'un doublon (les deux restent visibles, distingués par leur numéro).';
+        }
+
+        // Fiche de paie du mois en cours déjà générée pour les autres : on prévient.
+        if (Payroll::where('month', now()->month)->where('year', now()->year)->exists()) {
+            $message .= ' La paie de ce mois est déjà générée : utilisez « Générer les fiches manquantes » dans Paie pour l\'y ajouter.';
+        }
+
+        return redirect()->route('hr.employees')->with('success', $message);
     }
 
     public function updateEmployee(Request $request, Employee $employee)
@@ -282,13 +297,14 @@ class HRController extends Controller
             'job_title_id' => 'required|exists:job_titles,id',
             'site_id'      => 'nullable|exists:sites,id',
             'first_name'   => 'required|string|max:100',
-            'last_name'    => 'required|string|max:100',
+            'last_name'    => 'nullable|string|max:100',
             'phone'        => 'nullable|string|max:30',
             'address'      => 'nullable|string|max:255',
             'hire_date'    => 'required|date',
             'salary_base'  => 'nullable|numeric|min:0',
             'status'       => 'required|in:active,inactive',
         ]);
+        $validated['last_name'] = $validated['last_name'] ?? '';
         $employee->update($validated);
         return redirect()->route('hr.employees')->with('success', 'Employé modifié avec succès.');
     }
@@ -344,32 +360,38 @@ class HRController extends Controller
         $month      = $request->query('month', now()->month);
         $year       = $request->query('year', now()->year);
         $jobTitleId = $request->query('job_title_id');
-        $phone      = $request->query('phone');
-        $name       = $request->query('name');
+        $search     = trim((string) $request->query('q', $request->query('name', $request->query('phone', ''))));
 
-        $filtered = fn () => Payroll::where('month', $month)->where('year', $year)
+        $filtered = fn () => Payroll::where('payrolls.month', $month)->where('payrolls.year', $year)
             ->when($jobTitleId, fn ($q, $v) => $q->whereHas('employee', fn ($q2) => $q2->where('job_title_id', $v)))
-            ->when($phone, fn ($q, $v) => $q->whereHas('employee', fn ($q2) => $q2->where('phone', 'like', '%' . $v . '%')))
-            ->when($name, function ($q, $v) {
-                $q->whereHas('employee', function ($q2) use ($v) {
-                    $q2->where(function ($q3) use ($v) {
-                        $q3->where('first_name', 'like', '%' . $v . '%')
-                           ->orWhere('last_name', 'like', '%' . $v . '%');
-                    });
-                });
-            });
+            ->when($search !== '', fn ($q) => $q->whereHas('employee', fn ($q2) => $q2->search($search)));
 
-        $payrolls = $filtered()->with('employee.jobTitle')->paginate(15)->withQueryString();
+        $payrolls = $filtered()->with('employee.jobTitle', 'paymentType')
+            ->join('employees', 'employees.id', '=', 'payrolls.employee_id')
+            ->orderBy('employees.first_name')->orderBy('employees.last_name')->orderBy('employees.id')
+            ->select('payrolls.*')
+            ->paginate(25)->withQueryString();
 
         // Totaux calculés sur l'ensemble filtré (pas seulement la page affichée).
-        $totalNet  = $filtered()->sum('net_salary');
-        $paidCount = $filtered()->where('status', 'paid')->count();
-        $pendCount = $filtered()->where('status', 'pending')->count();
+        // Masse salariale = net théorique dû ; « réellement versé » = montants saisis au paiement.
+        $totalNet       = $filtered()->sum('net_salary');
+        $totalPaid      = $filtered()->where('status', 'paid')->sum('amount_paid');
+        $totalNetOfPaid = $filtered()->where('status', 'paid')->sum('net_salary');
+        $paidCount      = $filtered()->where('status', 'paid')->count();
+        $pendCount      = $filtered()->where('status', 'pending')->count();
+
+        // Employés actifs sans fiche pour ce mois (ajoutés après la génération, par ex.).
+        $missingEmployees = Employee::with('jobTitle')->where('status', 'active')
+            ->whereDoesntHave('payrolls', fn ($q) => $q->where('month', $month)->where('year', $year))
+            ->when($jobTitleId, fn ($q, $v) => $q->where('job_title_id', $v))
+            ->search($search)
+            ->orderBy('first_name')->orderBy('last_name')->orderBy('id')
+            ->get();
 
         $jobTitles = JobTitle::orderBy('name')->get();
         $paymentTypes = \App\Models\PaymentType::orderBy('name')->get();
-        $employees = Employee::forCompany()->where('status', 'active')
-            ->orderBy('first_name')->orderBy('last_name')->get();
+        $employees = Employee::with('jobTitle')->forCompany()->where('status', 'active')
+            ->orderBy('first_name')->orderBy('last_name')->orderBy('id')->get();
         $period = Carbon::createFromDate((int) $year, (int) $month, 1);
         $adjustments = SalaryAdjustment::with('employee')
             ->whereBetween('date', [$period->copy()->startOfMonth()->toDateString(), $period->copy()->endOfMonth()->toDateString()])
@@ -377,8 +399,8 @@ class HRController extends Controller
             ->latest('date')->latest('id')->limit(50)->get();
 
         return view('hr.payroll', compact(
-            'payrolls', 'month', 'year', 'jobTitleId', 'phone', 'name', 'jobTitles', 'paymentTypes', 'employees', 'adjustments',
-            'totalNet', 'paidCount', 'pendCount'
+            'payrolls', 'month', 'year', 'jobTitleId', 'search', 'jobTitles', 'paymentTypes', 'employees', 'adjustments',
+            'totalNet', 'totalPaid', 'totalNetOfPaid', 'paidCount', 'pendCount', 'missingEmployees'
         ));
     }
 
@@ -442,10 +464,14 @@ class HRController extends Controller
         $payroll->load('employee.jobTitle', 'paymentType');
         $company = config('app.company');
 
-        // Avances de l'employé utiles pour cette fiche : non soldées, ou datées du mois de la fiche
+        // Avances de l'employé utiles pour cette fiche : uniquement les avances approuvées
+        // (une avance en attente n'est pas opérationnelle, une avance annulée n'existe plus),
+        // non soldées ou datées du mois de la fiche.
         $end = \Carbon\Carbon::createFromDate($payroll->year, $payroll->month, 1)->endOfMonth();
+        $pendingAdvancesCount = Advance::where('employee_id', $payroll->employee_id)
+            ->where('status', 'pending')->whereDate('date', '<=', $end)->count();
         $advances = Advance::where('employee_id', $payroll->employee_id)
-            ->whereIn('status', ['pending', 'approved', 'completed'])
+            ->whereIn('status', ['approved', 'completed'])
             ->whereDate('date', '<=', $end)
             ->where(fn ($q) => $q->where('remaining_balance', '>', 0)
                 ->orWhere(fn ($q) => $q->whereMonth('date', $payroll->month)->whereYear('date', $payroll->year)))
@@ -458,7 +484,7 @@ class HRController extends Controller
             && $this->unappliedAdvances($payroll)->isNotEmpty()
             && auth()->user()?->can('hr.advances.approve');
 
-        return view('hr.payslip', compact('payroll', 'company', 'advances', 'canApply'));
+        return view('hr.payslip', compact('payroll', 'company', 'advances', 'canApply', 'pendingAdvancesCount'));
     }
 
     public function generatePayroll(Request $request)
@@ -467,65 +493,78 @@ class HRController extends Controller
         $period = $request->validate([
             'month' => 'required|integer|between:1,12',
             'year' => 'required|integer|between:2000,2100',
+            // Facultatif : ne générer que la fiche d'un employé (ajouté après la génération du mois).
+            'employee_id' => 'nullable|integer|exists:employees,id',
         ]);
-        $month = $period['month'];
-        $year  = $period['year'];
+        $month = (int) $period['month'];
+        $year  = (int) $period['year'];
 
-        $employees = Employee::where('status', 'active')->get();
+        $employees = Employee::with('jobTitle')->where('status', 'active')
+            ->when($period['employee_id'] ?? null, fn ($q, $id) => $q->whereKey($id))
+            ->get();
+
         $created = 0;
         foreach ($employees as $emp) {
-            $exists = Payroll::where('employee_id', $emp->id)
-                ->where('month', $month)->where('year', $year)->exists();
-            if ($exists) continue;
-
-            $bonuses    = SalaryAdjustment::where('employee_id', $emp->id)
-                ->where('type', 'bonus')
-                ->whereMonth('date', $month)->whereYear('date', $year)->sum('amount');
-            $deductions = SalaryAdjustment::where('employee_id', $emp->id)
-                ->where('type', 'deduction')
-                ->whereMonth('date', $month)->whereYear('date', $year)->sum('amount');
-
-            $base = $emp->salary_base ?? $emp->jobTitle->base_salary ?? 0;
-
-            // Avances en cours de remboursement : on déduit ce mois-ci le
-            // pourcentage convenu du salaire, plafonné au solde restant,
-            // jusqu'à ce que l'avance soit soldée.
-            $activeAdvances = Advance::where('employee_id', $emp->id)
-                ->where('status', 'approved')
-                ->where('remaining_balance', '>', 0)
-                ->get();
-
-            $advanceDeduction = 0;
-            foreach ($activeAdvances as $adv) {
-                $monthly = $adv->monthlyDeductionFor((float) $base);
-                if ($monthly <= 0) continue;
-
-                $advanceDeduction += $monthly;
-                $newRemaining = round((float) $adv->remaining_balance - $monthly, 2);
-                $adv->update([
-                    'remaining_balance' => max(0, $newRemaining),
-                    'status'            => $newRemaining <= 0 ? 'completed' : 'approved',
-                ]);
-            }
-
-            $net = $base + $bonuses - $deductions - $advanceDeduction;
-
-            Payroll::create([
-                'employee_id'      => $emp->id,
-                'month'            => $month,
-                'year'             => $year,
-                'base_salary'      => $base,
-                'bonus'            => $bonuses,
-                'deduction'        => $deductions,
-                'advance_deduction'=> $advanceDeduction,
-                'net_salary'       => max(0, $net),
-                'status'           => 'pending',
-            ]);
-
-            $created++;
+            $created += \Illuminate\Support\Facades\DB::transaction(
+                fn () => $this->generatePayrollFor($emp, $month, $year) ? 1 : 0
+            );
         }
+
+        $message = !empty($period['employee_id'])
+            ? ($created ? 'Fiche de paie générée pour ' . $employees->first()?->full_name . '.' : 'Cet employé a déjà une fiche pour ce mois.')
+            : "$created fiche(s) de paie générée(s).";
+
         return redirect()->route('hr.payroll', ['month' => $month, 'year' => $year])
-            ->with('success', "$created fiches de paie générées.");
+            ->with('success', $message);
+    }
+
+    /** Crée la fiche d'un employé pour un mois (si absente). Retourne false si elle existe déjà. */
+    private function generatePayrollFor(Employee $emp, int $month, int $year): bool
+    {
+        $exists = Payroll::where('employee_id', $emp->id)
+            ->where('month', $month)->where('year', $year)->lockForUpdate()->exists();
+        if ($exists) {
+            return false;
+        }
+
+        $bonuses    = SalaryAdjustment::where('employee_id', $emp->id)
+            ->where('type', 'bonus')
+            ->whereMonth('date', $month)->whereYear('date', $year)->sum('amount');
+        $deductions = SalaryAdjustment::where('employee_id', $emp->id)
+            ->where('type', 'deduction')
+            ->whereMonth('date', $month)->whereYear('date', $year)->sum('amount');
+
+        $base = $emp->salary_base ?? $emp->jobTitle->base_salary ?? 0;
+
+        $payroll = Payroll::create([
+            'employee_id'       => $emp->id,
+            'month'             => $month,
+            'year'              => $year,
+            'base_salary'       => $base,
+            'bonus'             => $bonuses,
+            'deduction'         => $deductions,
+            'advance_deduction' => 0,
+            'net_salary'        => max(0, $base + $bonuses - $deductions),
+            'status'            => 'pending',
+        ]);
+
+        // Avances APPROUVÉES en cours de remboursement (jamais les avances en attente
+        // ou annulées) : on retient ce mois-ci le pourcentage convenu du salaire,
+        // plafonné au solde restant, jusqu'à ce que l'avance soit soldée.
+        $end = Carbon::createFromDate($year, $month, 1)->endOfMonth();
+        $activeAdvances = Advance::where('employee_id', $emp->id)
+            ->where('status', 'approved')
+            ->where('remaining_balance', '>', 0)
+            ->whereDate('date', '<=', $end)
+            ->orderBy('date')
+            ->lockForUpdate()
+            ->get();
+
+        foreach ($activeAdvances as $adv) {
+            $this->applyAdvanceToPayroll($adv, $payroll);
+        }
+
+        return true;
     }
 
     public function markPayrollPaid(Request $request, Payroll $payroll)
@@ -533,17 +572,32 @@ class HRController extends Controller
         $this->perm('hr.payroll.mark-paid');
         $validated = $request->validate([
             'payment_type_id' => 'required|exists:payment_types,id',
+            'amount_paid'     => 'nullable|numeric|min:0|max:99999999.99',
         ]);
+
+        // Fiche déjà payée (paiement à compléter) : le montant versé reste celui déjà enregistré.
+        $amountPaid = $payroll->status === 'paid' && $payroll->amount_paid !== null
+            ? (float) $payroll->amount_paid
+            : (float) ($validated['amount_paid'] ?? $payroll->net_salary);
 
         $payroll->update([
             'status'           => 'paid',
             'paid_at'          => $payroll->paid_at ?? now(),
             'payment_type_id'  => $validated['payment_type_id'],
+            'amount_paid'      => $amountPaid,
         ]);
 
         app(\App\Services\AccountingEntryService::class)->postPayrollPayment($payroll);
 
-        return redirect()->back()->with('success', 'Paie marquée comme payée.');
+        $gap = round((float) $payroll->net_salary - $amountPaid, 2);
+        $message = 'Paie marquée comme payée : ' . number_format($amountPaid, 0, ',', ' ') . ' MRU versés.';
+        if ($gap > 0) {
+            $message .= ' Reste dû au salarié : ' . number_format($gap, 0, ',', ' ') . ' MRU.';
+        } elseif ($gap < 0) {
+            $message .= ' Versé en plus du net : ' . number_format(-$gap, 0, ',', ' ') . ' MRU.';
+        }
+
+        return redirect()->back()->with('success', $message);
     }
 
     public function attendance()
@@ -563,7 +617,7 @@ class HRController extends Controller
             })
             ->paginate(20);
 
-        $employees = Employee::where('status', 'active')
+        $employees = Employee::with('jobTitle')->where('status', 'active')
             ->when($siteId, function ($query, $siteId) {
                 $query->where('site_id', $siteId);
             })
@@ -740,9 +794,22 @@ class HRController extends Controller
     public function advances()
     {
         $this->perm('hr.advances.view');
-        $advances  = Advance::with('employee.jobTitle')->latest()->paginate(15);
-        $employees = Employee::where('status', 'active')->orderBy('first_name')->get();
-        return view('hr.advances', compact('advances', 'employees'));
+        $search = trim((string) request('q', ''));
+        // Par défaut, les avances annulées sont masquées.
+        $status = request('status', 'active');
+
+        $advances = Advance::with('employee.jobTitle', 'canceller')
+            ->when($status === 'active', fn ($q) => $q->where('status', '!=', 'cancelled'))
+            ->when(array_key_exists($status, Advance::STATUS_LABELS), fn ($q) => $q->where('status', $status))
+            ->when($search !== '', fn ($q) => $q->whereHas('employee', fn ($q2) => $q2->search($search)))
+            ->latest('date')->latest('id')
+            ->paginate(20)->withQueryString();
+
+        $cancelledCount = Advance::where('status', 'cancelled')->count();
+        $employees = Employee::with('jobTitle')->where('status', 'active')
+            ->orderBy('first_name')->orderBy('last_name')->orderBy('id')->get();
+
+        return view('hr.advances', compact('advances', 'employees', 'search', 'status', 'cancelledCount'));
     }
 
     public function storeAdvance(Request $request)
@@ -756,21 +823,11 @@ class HRController extends Controller
         ]);
         $validated['status'] = 'pending';
         $validated['remaining_balance'] = $validated['amount'];
-        $advance = Advance::create($validated);
+        Advance::create($validated);
 
-        // Créer une transaction comptable pour l'avance
-        Transaction::create([
-            'type'      => 'expense',
-            'amount'    => $advance->amount,
-            'reference' => 'ADV-' . $advance->id,
-            'date'      => $advance->date,
-            'module'    => 'hr',
-            'description' => 'Avance employé(e) #' . $advance->employee_id,
-        ]);
-
-        app(\App\Services\AccountingEntryService::class)->postAdvanceGiven($advance);
-
-        return redirect()->route('hr.advances')->with('success', 'Avance enregistrée.');
+        // Pas d'écriture comptable ni de retenue tant que l'avance n'est pas approuvée.
+        return redirect()->route('hr.advances')->with('success',
+            'Avance enregistrée, en attente d\'approbation. Elle ne sera ni versée en comptabilité ni retenue sur la paie avant d\'être approuvée.');
     }
 
     public function approveAdvance(Advance $advance)
@@ -782,6 +839,13 @@ class HRController extends Controller
 
         $message = \Illuminate\Support\Facades\DB::transaction(function () use ($advance) {
             $advance->update(['status' => 'approved']);
+
+            // L'avance devient opérationnelle : sortie de caisse + écriture de versement.
+            Transaction::firstOrCreate(
+                ['module' => 'hr', 'reference' => 'ADV-' . $advance->id],
+                ['type' => 'expense', 'amount' => $advance->amount, 'date' => $advance->date]
+            );
+            app(\App\Services\AccountingEntryService::class)->postAdvanceGiven($advance);
 
             // Fiche déjà générée mais pas encore payée, du mois de l'avance ou d'un mois suivant :
             // on y applique tout de suite la retenue (la génération saute les fiches existantes).
@@ -862,13 +926,52 @@ class HRController extends Controller
             'status'            => $newRemaining <= 0 ? 'completed' : 'approved',
         ]);
 
-        $advanceDeduction = (float) $payroll->advance_deduction + $monthly;
+        $advanceDeduction = round((float) $payroll->advance_deduction + $monthly, 2);
         $payroll->update([
             'advance_deduction' => $advanceDeduction,
-            'net_salary'        => max(0, (float) $payroll->base_salary + (float) $payroll->bonus
-                                          - (float) $payroll->deduction - $advanceDeduction),
+            'net_salary'        => $payroll->computeNet($advanceDeduction),
         ]);
 
+        // Trace la retenue sur cette fiche précise : permet d'annuler l'avance plus tard.
+        $advance->deductions()->create(['payroll_id' => $payroll->id, 'amount' => $monthly]);
+
         return $monthly;
+    }
+
+
+    /**
+     * Annule une avance EN ATTENTE uniquement. Une avance approuvée est définitive :
+     * elle ne peut plus être annulée. Une avance en attente n'a jamais été retenue
+     * sur la paie ; on contre-passe seulement l'éventuelle écriture comptable créée
+     * par l'ancien fonctionnement (écriture passée dès la demande).
+     */
+    public function cancelAdvance(Request $request, Advance $advance)
+    {
+        $this->perm('hr.advances.approve');
+        $data = $request->validate(['cancel_reason' => 'nullable|string|max:255']);
+
+        try {
+            \Illuminate\Support\Facades\DB::transaction(function () use ($advance, $data) {
+                $advance = Advance::lockForUpdate()->findOrFail($advance->id);
+                if ($advance->status !== 'pending') {
+                    throw new \DomainException('Seule une avance en attente peut être annulée. Une avance approuvée est définitive.');
+                }
+
+                $advance->update([
+                    'status'            => 'cancelled',
+                    'remaining_balance' => 0,
+                    'cancelled_at'      => now(),
+                    'cancelled_by'      => auth()->id(),
+                    'cancel_reason'     => $data['cancel_reason'] ?? null,
+                ]);
+
+                Transaction::where('module', 'hr')->where('reference', 'ADV-' . $advance->id)->delete();
+                app(\App\Services\AccountingEntryService::class)->postAdvanceCancelled($advance);
+            });
+        } catch (\DomainException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        return back()->with('success', 'Avance annulée.');
     }
 }

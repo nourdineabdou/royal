@@ -163,8 +163,8 @@
     @endif
 
     @php
-        $pendingAdv = $advances->where('status', 'pending');
-        $warn = $canApply || ($payroll->status === 'pending' && $pendingAdv->isNotEmpty());
+        // Les avances en attente ne figurent pas sur la fiche (ni à l'écran ni à l'impression).
+        $warn = $canApply;
     @endphp
     @if($warn)
     <div class="no-print" style="border:1px solid #f59e0b; background:#fffbeb; color:#92400e; border-radius:6px; padding:10px 14px; margin-bottom:20px; font-size:12px; line-height:1.5;">
@@ -176,12 +176,6 @@
                     Appliquer la retenue sur cette fiche
                 </button>
             </form>
-        @endif
-        @if($payroll->status === 'pending' && $pendingAdv->isNotEmpty())
-            <div style="{{ $canApply ? 'margin-top:8px;' : '' }}">
-                <strong>{{ $pendingAdv->count() }} avance(s) en attente d'approbation</strong> : elles ne sont pas encore retenues.
-                Approuvez-les dans <a href="{{ route('hr.advances') }}" style="color:#92400e;">RH › Avances</a>, la retenue s'ajoutera alors à cette fiche.
-            </div>
         @endif
     </div>
     @endif
@@ -197,6 +191,13 @@
             <div class="row"><span>Mode de paiement</span><span>{{ $payroll->paymentType->name ?? '—' }}</span></div>
             <div class="row"><span>Date de paiement</span><span>{{ $payroll->paid_at?->format('d/m/Y') ?? '—' }}</span></div>
             <div class="row"><span>NET À PAYER</span><span>{{ number_format($payroll->net_salary, 2, ',', ' ') }} MRU</span></div>
+            @if($payroll->status === 'paid' && $payroll->amount_paid !== null)
+            <div class="row"><span>MONTANT VERSÉ</span><span>{{ number_format($payroll->amount_paid, 2, ',', ' ') }} MRU</span></div>
+            @php $slipGap = round((float) $payroll->net_salary - (float) $payroll->amount_paid, 2); @endphp
+            @if($slipGap != 0)
+            <div class="row"><span>{{ $slipGap > 0 ? 'Reste dû' : 'Versé en plus' }}</span><span>{{ number_format(abs($slipGap), 2, ',', ' ') }} MRU</span></div>
+            @endif
+            @endif
         </div>
     </div>
 

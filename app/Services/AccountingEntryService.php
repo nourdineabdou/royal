@@ -248,7 +248,10 @@ class AccountingEntryService
 
         $grossExpense  = round((float) $payroll->base_salary + (float) $payroll->bonus - (float) $payroll->deduction, 2);
         $advanceAmount = round((float) $payroll->advance_deduction, 2);
-        $netPaid       = round((float) $payroll->net_salary, 2);
+        $netDue        = round((float) $payroll->net_salary, 2);
+        // Montant réellement versé (peut différer du net théorique) ; à défaut, le net.
+        $netPaid       = round((float) ($payroll->amount_paid ?? $payroll->net_salary), 2);
+        $gap           = round($netDue - $netPaid, 2);
 
         $label = 'Salaire ' . ($payroll->employee->full_name ?? '#' . $payroll->employee_id) . ' — ' . $payroll->month . '/' . $payroll->year;
 
@@ -257,6 +260,13 @@ class AccountingEntryService
         ];
         if ($advanceAmount > 0) {
             $lines[] = ['account' => $personnelAccount, 'debit' => 0, 'credit' => $advanceAmount, 'label' => 'Remboursement avance sur salaire'];
+        }
+        // Écart entre le net dû et le versé : reste dû au salarié (crédit 42)
+        // ou trop-perçu à récupérer (débit 42).
+        if ($gap > 0) {
+            $lines[] = ['account' => $personnelAccount, 'debit' => 0, 'credit' => $gap, 'label' => 'Salaire restant dû'];
+        } elseif ($gap < 0) {
+            $lines[] = ['account' => $personnelAccount, 'debit' => -$gap, 'credit' => 0, 'label' => 'Trop-perçu sur salaire'];
         }
         $lines[] = ['account' => $cashAccount, 'debit' => 0, 'credit' => $netPaid];
 
@@ -297,6 +307,56 @@ class AccountingEntryService
             creditAccount: $cashAccount,
             amount: (float) $advance->amount,
         );
+    }
+
+    /**
+     * Annulation d'une avance : contre-passation de l'écriture de versement
+     * (si elle existe), le montant revient en trésorerie.
+     */
+    public function postAdvanceCancelled(Advance $advance): ?JournalEntry
+    {
+        $original = JournalEntry::where('source_type', Advance::class)
+            ->where('source_id', $advance->id)
+            ->with('lines')
+            ->first();
+        if (!$original) {
+            return null;
+        }
+
+        // Une seule écriture par (source_type, source_id) : l'annulation a sa propre source.
+        $sourceType = Advance::class . ':cancel';
+        if (JournalEntry::where('source_type', $sourceType)->where('source_id', $advance->id)->exists()) {
+            return null;
+        }
+        $reference = 'ADV-ANN-' . $advance->id;
+
+        $debitLine  = $original->lines->firstWhere('debit', '>', 0);
+        $creditLine = $original->lines->firstWhere('credit', '>', 0);
+        if (!$debitLine || !$creditLine) {
+            return null;
+        }
+
+        $advance->loadMissing('employee');
+
+        // Inverse de l'écriture d'origine : débit trésorerie, crédit 42 personnel.
+        $entry = JournalEntry::create([
+            'company_id'   => $original->company_id,
+            'journal_code' => $original->journal_code,
+            'entry_date'   => now()->toDateString(),
+            'reference'    => $reference,
+            'label'        => 'Annulation avance sur salaire — ' . ($advance->employee->full_name ?? '#' . $advance->employee_id),
+            'source_type'  => $sourceType,
+            'source_id'    => $advance->id,
+            'created_by'   => auth()->id(),
+        ]);
+
+        $amount = (float) $debitLine->debit;
+        $entry->lines()->createMany([
+            ['chart_of_account_id' => $creditLine->chart_of_account_id, 'debit' => $amount, 'credit' => 0, 'label' => $entry->label],
+            ['chart_of_account_id' => $debitLine->chart_of_account_id, 'debit' => 0, 'credit' => $amount, 'label' => $entry->label],
+        ]);
+
+        return $entry;
     }
 
     private function createEntry(

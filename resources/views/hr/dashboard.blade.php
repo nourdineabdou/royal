@@ -100,7 +100,8 @@
             <i class="fas fa-coins text-indigo-400"></i>
         </div>
         <p class="text-2xl font-bold text-indigo-600">{{ number_format($totalPayrollAmount, 0, ',', ' ') }}</p>
-        <p class="text-xs text-gray-400 mt-1">MRU ce mois</p>
+        <p class="text-xs text-gray-400 mt-1">MRU ce mois (net dû)</p>
+        <p class="text-xs mt-1 text-emerald-700 font-semibold">Réellement versé : {{ number_format($totalPaidAmount, 0, ',', ' ') }} MRU</p>
     </div>
 </div>
 
