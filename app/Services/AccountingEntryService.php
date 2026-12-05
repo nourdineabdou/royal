@@ -313,7 +313,7 @@ class AccountingEntryService
      * Annulation d'une avance : contre-passation de l'écriture de versement
      * (si elle existe), le montant revient en trésorerie.
      */
-    public function postAdvanceCancelled(Advance $advance): ?JournalEntry
+    public function postAdvanceCancelled(Advance $advance, ?float $amount = null): ?JournalEntry
     {
         $original = JournalEntry::where('source_type', Advance::class)
             ->where('source_id', $advance->id)
@@ -350,7 +350,12 @@ class AccountingEntryService
             'created_by'   => auth()->id(),
         ]);
 
-        $amount = (float) $debitLine->debit;
+        // Montant contre-passé : par défaut toute l'avance ; sinon la part non encore remboursée.
+        $amount = round(min((float) $debitLine->debit, $amount ?? (float) $debitLine->debit), 2);
+        if ($amount <= 0) {
+            $entry->delete();
+            return null;
+        }
         $entry->lines()->createMany([
             ['chart_of_account_id' => $creditLine->chart_of_account_id, 'debit' => $amount, 'credit' => 0, 'label' => $entry->label],
             ['chart_of_account_id' => $debitLine->chart_of_account_id, 'debit' => 0, 'credit' => $amount, 'label' => $entry->label],

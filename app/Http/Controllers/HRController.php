@@ -306,7 +306,33 @@ class HRController extends Controller
         ]);
         $validated['last_name'] = $validated['last_name'] ?? '';
         $employee->update($validated);
-        return redirect()->route('hr.employees')->with('success', 'Employé modifié avec succès.');
+
+        $message = 'Employé modifié avec succès.';
+
+        // Salaire modifié après la génération de la paie : on reporte le nouveau salaire
+        // sur ses fiches NON payées (les fiches payées ne sont jamais modifiées).
+        if ($employee->wasChanged(['salary_base', 'job_title_id'])) {
+            $employee->load('jobTitle');
+            $newBase = (float) ($employee->salary_base ?? $employee->jobTitle->base_salary ?? 0);
+
+            $updated = 0;
+            Payroll::where('employee_id', $employee->id)->where('status', 'pending')->get()
+                ->each(function (Payroll $payroll) use ($newBase, &$updated) {
+                    if (round((float) $payroll->base_salary, 2) === round($newBase, 2)) {
+                        return;
+                    }
+                    $payroll->base_salary = $newBase;
+                    $payroll->net_salary  = $payroll->computeNet();
+                    $payroll->save();
+                    $updated++;
+                });
+
+            if ($updated > 0) {
+                $message .= " Nouveau salaire reporté sur $updated fiche(s) de paie non payée(s).";
+            }
+        }
+
+        return redirect()->route('hr.employees')->with('success', $message);
     }
 
     public function toggleActiveEmployee(Employee $employee)
@@ -370,7 +396,12 @@ class HRController extends Controller
             ->join('employees', 'employees.id', '=', 'payrolls.employee_id')
             ->orderBy('employees.first_name')->orderBy('employees.last_name')->orderBy('employees.id')
             ->select('payrolls.*')
-            ->paginate(25)->withQueryString();
+            ->paginate(100)->withQueryString();
+
+        // Fiches non payées dont le salaire de base ne correspond plus au salaire actuel de l'employé
+        // (salaire saisi ou modifié après la génération de la paie).
+        $outdatedPayrolls = $filtered()->where('payrolls.status', 'pending')->with('employee.jobTitle')->get()
+            ->filter(fn ($p) => $p->employee && round((float) $p->base_salary, 2) !== round((float) ($p->employee->salary_base ?? $p->employee->jobTitle->base_salary ?? 0), 2));
 
         // Totaux calculés sur l'ensemble filtré (pas seulement la page affichée).
         // Masse salariale = net théorique dû ; « réellement versé » = montants saisis au paiement.
@@ -400,7 +431,7 @@ class HRController extends Controller
 
         return view('hr.payroll', compact(
             'payrolls', 'month', 'year', 'jobTitleId', 'search', 'jobTitles', 'paymentTypes', 'employees', 'adjustments',
-            'totalNet', 'totalPaid', 'totalNetOfPaid', 'paidCount', 'pendCount', 'missingEmployees'
+            'totalNet', 'totalPaid', 'totalNetOfPaid', 'paidCount', 'pendCount', 'missingEmployees', 'outdatedPayrolls'
         ));
     }
 
@@ -565,6 +596,44 @@ class HRController extends Controller
         }
 
         return true;
+    }
+
+    /**
+     * Reporte le salaire actuel des employés sur les fiches NON payées du mois
+     * (salaire saisi après la génération). Les fiches payées ne sont jamais modifiées.
+     */
+    public function syncPayrollSalaries(Request $request)
+    {
+        $this->perm('hr.payroll.generate');
+        $period = $request->validate([
+            'month' => 'required|integer|between:1,12',
+            'year'  => 'required|integer|between:2000,2100',
+        ]);
+
+        $updated = 0;
+        \Illuminate\Support\Facades\DB::transaction(function () use ($period, &$updated) {
+            Payroll::with('employee.jobTitle')
+                ->where('month', $period['month'])->where('year', $period['year'])
+                ->where('status', 'pending')->lockForUpdate()->get()
+                ->each(function (Payroll $payroll) use (&$updated) {
+                    if (!$payroll->employee) {
+                        return;
+                    }
+                    $base = (float) ($payroll->employee->salary_base ?? $payroll->employee->jobTitle->base_salary ?? 0);
+                    if (round((float) $payroll->base_salary, 2) === round($base, 2)) {
+                        return;
+                    }
+                    $payroll->base_salary = $base;
+                    $payroll->net_salary  = $payroll->computeNet();
+                    $payroll->save();
+                    $updated++;
+                });
+        });
+
+        return redirect()->route('hr.payroll', ['month' => $period['month'], 'year' => $period['year']])
+            ->with('success', $updated > 0
+                ? "Salaire mis à jour sur $updated fiche(s) non payée(s)."
+                : 'Toutes les fiches non payées sont déjà à jour.');
     }
 
     public function markPayrollPaid(Request $request, Payroll $payroll)
@@ -939,23 +1008,67 @@ class HRController extends Controller
     }
 
 
+    /** Seul le super-admin peut annuler une avance déjà approuvée. */
+    public static function canCancelApprovedAdvance(): bool
+    {
+        return (bool) auth()->user()?->hasRole('super-admin');
+    }
+
     /**
-     * Annule une avance EN ATTENTE uniquement. Une avance approuvée est définitive :
-     * elle ne peut plus être annulée. Une avance en attente n'a jamais été retenue
-     * sur la paie ; on contre-passe seulement l'éventuelle écriture comptable créée
-     * par l'ancien fonctionnement (écriture passée dès la demande).
+     * Annulation d'une avance.
+     *  - En attente : responsable RH (hr.advances.approve), motif facultatif.
+     *  - Approuvée / soldée : super-admin uniquement, motif obligatoire.
+     *    Les retenues posées sur des fiches NON payées sont restituées ; ce qui a déjà été
+     *    retenu sur des fiches payées reste acquis (argent réellement prélevé). Le reste de
+     *    l'avance est contre-passé en comptabilité et n'est plus retenu sur la paie.
      */
     public function cancelAdvance(Request $request, Advance $advance)
     {
         $this->perm('hr.advances.approve');
-        $data = $request->validate(['cancel_reason' => 'nullable|string|max:255']);
+
+        $isApproved = in_array($advance->status, ['approved', 'completed'], true);
+        if ($isApproved && !self::canCancelApprovedAdvance()) {
+            return back()->with('error', 'Une avance approuvée ne peut être annulée que par le super-admin.');
+        }
+
+        $data = $request->validate([
+            'cancel_reason' => ($isApproved ? 'required' : 'nullable') . '|string|max:255',
+        ], ['cancel_reason.required' => 'Le motif est obligatoire pour annuler une avance approuvée.']);
 
         try {
-            \Illuminate\Support\Facades\DB::transaction(function () use ($advance, $data) {
+            [$restored, $kept, $reversed] = \Illuminate\Support\Facades\DB::transaction(function () use ($advance, $data) {
                 $advance = Advance::lockForUpdate()->findOrFail($advance->id);
-                if ($advance->status !== 'pending') {
-                    throw new \DomainException('Seule une avance en attente peut être annulée. Une avance approuvée est définitive.');
+                if (!in_array($advance->status, ['pending', 'approved', 'completed'], true)) {
+                    throw new \DomainException('Cette avance est déjà annulée.');
                 }
+
+                $restored = 0.0;   // retenues rendues sur des fiches non payées
+                $keptPaid = 0.0;   // retenues déjà prélevées sur des fiches payées (acquises)
+
+                foreach ($advance->deductions()->get() as $deduction) {
+                    $payroll = Payroll::lockForUpdate()->find($deduction->payroll_id);
+                    if ($payroll && $payroll->status === 'paid') {
+                        $keptPaid += (float) $deduction->amount;
+                        continue;
+                    }
+                    if ($payroll) {
+                        $advanceDeduction = max(0, round((float) $payroll->advance_deduction - (float) $deduction->amount, 2));
+                        $payroll->update([
+                            'advance_deduction' => $advanceDeduction,
+                            'net_salary'        => $payroll->computeNet($advanceDeduction),
+                        ]);
+                        $restored += (float) $deduction->amount;
+                    }
+                    $deduction->delete();
+                }
+
+                // Retenues antérieures au suivi détaillé : considérées comme déjà prélevées.
+                $tracked  = $restored + $keptPaid;
+                $untraced = max(0, round((float) $advance->amount - (float) $advance->remaining_balance - $tracked, 2));
+                $keptPaid = round($keptPaid + $untraced, 2);
+
+                // Montant de l'avance qui n'est plus dû par le salarié → contre-passé.
+                $reversed = max(0, round((float) $advance->amount - $keptPaid, 2));
 
                 $advance->update([
                     'status'            => 'cancelled',
@@ -965,13 +1078,34 @@ class HRController extends Controller
                     'cancel_reason'     => $data['cancel_reason'] ?? null,
                 ]);
 
-                Transaction::where('module', 'hr')->where('reference', 'ADV-' . $advance->id)->delete();
-                app(\App\Services\AccountingEntryService::class)->postAdvanceCancelled($advance);
+                if ($keptPaid <= 0) {
+                    // Rien n'a été prélevé : l'avance disparaît complètement.
+                    Transaction::where('module', 'hr')->where('reference', 'ADV-' . $advance->id)->delete();
+                } else {
+                    // Une partie a déjà été remboursée : la sortie retenue se limite à cette partie.
+                    Transaction::where('module', 'hr')->where('reference', 'ADV-' . $advance->id)
+                        ->update(['amount' => $keptPaid]);
+                }
+                if ($reversed > 0) {
+                    app(\App\Services\AccountingEntryService::class)->postAdvanceCancelled($advance, $reversed);
+                }
+
+                return [$restored, $keptPaid, $reversed];
             });
         } catch (\DomainException $e) {
             return back()->with('error', $e->getMessage());
         }
 
-        return back()->with('success', 'Avance annulée.');
+        $fmt = fn ($n) => number_format($n, 0, ',', ' ');
+        $message = 'Avance annulée : elle n\'est plus retenue sur la paie ni comptabilisée.';
+        if ($restored > 0) {
+            $message .= ' Retenue de ' . $fmt($restored) . ' MRU rendue sur la fiche non payée.';
+        }
+        if ($kept > 0) {
+            $message .= ' ' . $fmt($kept) . ' MRU déjà retenus sur des fiches payées restent acquis ; '
+                . $fmt($reversed) . ' MRU annulés en comptabilité.';
+        }
+
+        return back()->with('success', $message);
     }
 }

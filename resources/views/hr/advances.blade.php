@@ -24,7 +24,7 @@
     <i class="fas fa-circle-info mr-1"></i>
     Une avance n'est <strong>opérationnelle qu'après approbation</strong> : avant, elle n'est ni comptabilisée ni retenue sur la paie.
     Une avance en attente n'apparaît ni dans la paie ni sur les fiches imprimées ; elle peut être annulée.
-    Une fois <strong>approuvée</strong>, elle est définitive et ne peut plus être annulée.
+    Une fois <strong>approuvée</strong>, seul le super-admin peut l'annuler, avec un motif.
 </div>
 
 {{-- FILTRES --}}
@@ -112,17 +112,23 @@
                             @can('hr.advances.approve')
                                 @if($adv->status === 'pending')
                                 <form method="POST" action="{{ route('hr.advances.approve', $adv) }}" class="inline"
-                                      onsubmit="return confirm('Approuver cette avance ? Elle sera comptabilisée et retenue sur la paie. Cette décision est définitive : elle ne pourra plus être annulée.')">
+                                      onsubmit="return confirm('Approuver cette avance ? Elle sera comptabilisée et retenue sur la paie. Seul le super-admin pourra ensuite l\'annuler.')">
                                     @csrf
                                     <button type="submit" class="text-xs bg-blue-500 hover:bg-blue-600 text-white px-3 py-1 rounded-lg">Approuver</button>
                                 </form>
                                 @endif
-                                @if($adv->status === 'pending')
+                                @php
+                                    $approvedAdv = in_array($adv->status, ['approved', 'completed'], true);
+                                    $canCancel = $adv->status === 'pending'
+                                        || ($approvedAdv && \App\Http\Controllers\HRController::canCancelApprovedAdvance());
+                                @endphp
+                                @if($canCancel)
                                 <form method="POST" action="{{ route('hr.advances.cancel', $adv) }}" class="inline"
-                                      onsubmit="return askCancelReason(this)">
+                                      onsubmit="return askCancelReason(this, {{ $approvedAdv ? 'true' : 'false' }})">
                                     @csrf
                                     <input type="hidden" name="cancel_reason">
-                                    <button type="submit" class="text-xs bg-red-50 hover:bg-red-100 text-red-600 px-3 py-1 rounded-lg">
+                                    <button type="submit" class="text-xs bg-red-50 hover:bg-red-100 text-red-600 px-3 py-1 rounded-lg"
+                                            title="{{ $approvedAdv ? 'Annulation réservée au super-admin' : '' }}">
                                         <i class="fas fa-ban mr-1"></i>Annuler
                                     </button>
                                 </form>
@@ -188,10 +194,15 @@
 
 @push('scripts')
 <script>
-function askCancelReason(form) {
-    const reason = prompt("Annuler cette avance en attente ?\n\nMotif (facultatif) :", '');
+function askCancelReason(form, approved) {
+    const question = approved
+        ? "Annuler cette avance APPROUVÉE ?\n\nElle ne sera plus retenue sur la paie ni comptabilisée.\nCe qui a déjà été retenu sur des fiches payées reste acquis.\n\nMotif (obligatoire) :"
+        : "Annuler cette avance en attente ?\n\nMotif (facultatif) :";
+    let reason = prompt(question, '');
     if (reason === null) return false;
-    form.querySelector('input[name=cancel_reason]').value = reason.trim();
+    reason = reason.trim();
+    if (approved && reason === '') { alert('Le motif est obligatoire.'); return false; }
+    form.querySelector('input[name=cancel_reason]').value = reason;
     return true;
 }
 </script>

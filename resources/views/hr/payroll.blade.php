@@ -155,6 +155,41 @@
 </section>
 @endif
 
+{{-- Fiches non payées dont le salaire ne correspond plus au salaire actuel de l'employé --}}
+@if($outdatedPayrolls->isNotEmpty())
+<section class="bg-sky-50 border border-sky-200 rounded-xl p-5 mb-6">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+            <h2 class="font-bold text-sky-800">
+                <i class="fas fa-rotate mr-1"></i>
+                {{ $outdatedPayrolls->count() }} fiche(s) non payée(s) avec un salaire différent du salaire actuel de l'employé
+            </h2>
+            <p class="text-sm text-sky-700 mt-1">Le salaire a été saisi ou modifié après la génération de la paie. Mettez à jour pour reprendre le salaire actuel.</p>
+        </div>
+        @can('hr.payroll.generate')
+        <form method="POST" action="{{ route('hr.payroll.sync-salaries') }}"
+              onsubmit="return confirm('Reprendre le salaire actuel des employés sur ces fiches non payées ?')">
+            @csrf
+            <input type="hidden" name="month" value="{{ $month }}">
+            <input type="hidden" name="year" value="{{ $year }}">
+            <button type="submit" class="bg-sky-600 hover:bg-sky-700 text-white px-4 py-2 rounded-lg text-sm font-medium">
+                <i class="fas fa-rotate mr-1"></i> Mettre à jour les salaires
+            </button>
+        </form>
+        @endcan
+    </div>
+    <div class="mt-3 flex flex-wrap gap-2 text-xs">
+        @foreach($outdatedPayrolls as $op)
+        <span class="bg-white border border-sky-100 rounded-lg px-2 py-1">
+            {{ $op->employee->full_name }} #{{ $op->employee_id }} :
+            <span class="line-through text-gray-400">{{ number_format($op->base_salary,0,',',' ') }}</span>
+            → <strong>{{ number_format($op->employee->salary_base ?? $op->employee->jobTitle->base_salary ?? 0,0,',',' ') }}</strong>
+        </span>
+        @endforeach
+    </div>
+</section>
+@endif
+
 @can('hr.payroll.generate')
 <section class="bg-white rounded-xl shadow p-5 mb-6">
     <h2 class="text-lg font-bold text-gray-800">Saisir un bonus ou une déduction</h2>
@@ -208,6 +243,15 @@
 @endcan
 
 <div class="bg-white rounded-xl shadow overflow-hidden">
+    <div class="px-5 py-3 border-b flex flex-wrap items-center justify-between gap-2">
+        <h2 class="font-bold text-gray-800">
+            {{ $payrolls->total() }} fiche(s) de paie
+            @if($payrolls->lastPage() > 1)
+            <span class="text-sm font-normal text-gray-500">— affichage {{ $payrolls->firstItem() }} à {{ $payrolls->lastItem() }}, page {{ $payrolls->currentPage() }}/{{ $payrolls->lastPage() }}</span>
+            @endif
+        </h2>
+        <p class="text-xs text-gray-400">Triées par prénom. Utilisez « Rechercher » pour trouver un employé.</p>
+    </div>
     <div class="overflow-x-auto">
         <table class="w-full text-sm">
             <thead class="bg-gray-50 text-gray-600 text-xs uppercase border-b">
@@ -230,7 +274,12 @@
                         <p class="font-medium text-gray-800">{{ $p->employee->full_name ?? '—' }} <span class="text-xs text-gray-400 font-normal">#{{ $p->employee_id }}</span></p>
                         <p class="text-xs text-gray-400">{{ $p->employee->jobTitle->name ?? '' }}{{ $p->employee?->phone ? ' · '.$p->employee->phone : '' }}</p>
                     </td>
-                    <td class="px-4 py-3 text-right font-mono text-gray-700">{{ number_format($p->base_salary,0,',',' ') }}</td>
+                    <td class="px-4 py-3 text-right font-mono {{ (float) $p->base_salary <= 0 ? 'text-red-600 font-bold' : 'text-gray-700' }}">
+                        {{ number_format($p->base_salary,0,',',' ') }}
+                        @if((float) $p->base_salary <= 0)
+                        <p class="text-[11px] font-sans font-normal">Salaire non renseigné</p>
+                        @endif
+                    </td>
                     <td class="px-4 py-3 text-right text-green-600 font-mono">+{{ number_format($p->bonus,0,',',' ') }}</td>
                     <td class="px-4 py-3 text-right text-red-500 font-mono">-{{ number_format($p->deduction,0,',',' ') }}</td>
                     <td class="px-4 py-3 text-right text-orange-500 font-mono">-{{ number_format($p->advance_deduction,0,',',' ') }}</td>
