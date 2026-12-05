@@ -22,11 +22,24 @@ class ProductController extends Controller
             $query->where('name', 'like', '%' . $request->search . '%');
         }
 
+        $productsWithUnbarcodedPackaging = (clone $query)
+            ->whereHas('productPackagings', function ($packagings) {
+                $packagings->where(function ($barcode) {
+                    $barcode->whereNull('barcode')->orWhereRaw("TRIM(barcode) = ''");
+                });
+            })
+            ->count();
+
         $products = $query->paginate(12);
         $units = Unit::all();
         $packagings = Packaging::all();
 
-        return view('parameters.products.index', compact('products', 'units', 'packagings'));
+        return view('parameters.products.index', compact(
+            'products',
+            'units',
+            'packagings',
+            'productsWithUnbarcodedPackaging'
+        ));
     }
 
     public function create()

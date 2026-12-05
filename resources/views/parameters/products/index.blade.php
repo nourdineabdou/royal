@@ -35,6 +35,14 @@
         </form>
     </div>
 
+    <div class="mb-6 flex items-center justify-between rounded-lg border border-amber-200 bg-amber-50 px-5 py-4">
+        <div>
+            <p class="text-sm font-medium text-amber-900">Produits avec emballage sans code-barres</p>
+            <p class="text-xs text-amber-700">Nombre total correspondant à la recherche en cours</p>
+        </div>
+        <span class="text-2xl font-bold text-amber-900">{{ $productsWithUnbarcodedPackaging }}</span>
+    </div>
+
     <!-- Tableau des Produits -->
     <div class="bg-white rounded-lg shadow overflow-hidden">
         <table class="w-full">
