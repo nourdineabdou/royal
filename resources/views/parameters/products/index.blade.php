@@ -60,7 +60,22 @@
                         <td class="px-6 py-4 text-sm text-gray-600">
                             <span class="px-2 py-1 bg-blue-100 text-blue-800 rounded">{{ $product->unit->symbol }}</span>
                         </td>
-                        <td class="px-6 py-4 text-sm text-gray-600">{{ $product->productPackagings->pluck('packaging.name')->implode(', ') ?: '—' }}</td>
+                        <td class="px-6 py-4 text-sm text-gray-600">
+                            @forelse($product->productPackagings as $productPackaging)
+                                <div class="mb-2 last:mb-0">
+                                    <div class="font-medium text-gray-800">{{ $productPackaging->packaging->name }}</div>
+                                    @if($productPackaging->barcode)
+                                        <div class="text-xs font-mono text-gray-500 break-all">
+                                            <i class="fas fa-barcode mr-1"></i>{{ $productPackaging->barcode }}
+                                        </div>
+                                    @else
+                                        <div class="text-xs text-amber-700">Code-barres non renseigné</div>
+                                    @endif
+                                </div>
+                            @empty
+                                —
+                            @endforelse
+                        </td>
                         <td class="px-6 py-4 text-sm">
                             @if($product->is_consumable)
                                 <span class="px-2 py-1 bg-emerald-100 text-emerald-800 rounded">Oui</span>
