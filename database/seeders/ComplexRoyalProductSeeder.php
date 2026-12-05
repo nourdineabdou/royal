@@ -112,6 +112,77 @@ class ComplexRoyalProductSeeder extends Seeder
             ['CR-095', 'Fourchettes jetables', 'Emballages & jetables', 'pcs', 'Paquet de 50 pièces', 50, 'Pièce', 1],
         ];
 
+        // Codes-barres exportés de l'hébergeur, associés à la référence CR et à la quantité emballée.
+        $productBarcodes = [
+            'CR-007' => '130676000098',
+            'CR-021' => '8410087413471',
+            'CR-022' => '5901549802702',
+            'CR-023' => '5901549802436',
+            'CR-024' => '5901549802016',
+            'CR-025' => '6043000030473',
+            'CR-026' => '6043000030541',
+            'CR-027' => '3220033941195',
+            'CR-028' => '8005495469440',
+            'CR-029' => '17466434',
+            'CR-032' => '6971124000297',
+            'CR-033' => '5056141860138',
+            'CR-034' => '5056141860077',
+            'CR-035' => '6211455675451',
+            'CR-036' => '6210290115764',
+            'CR-037' => '8998866610988',
+            'CR-038' => '6044000017419',
+            'CR-039' => '8859556701754',
+            'CR-040' => '5425021580204',
+            'CR-041' => '6902860346851',
+            'CR-042' => '8410300342465',
+            'CR-043' => '6111242101180',
+            'CR-044' => '5410832564963',
+            'CR-045' => '3464130001486',
+            'CR-046' => '3464130002063',
+            'CR-047' => '3464130001400',
+            'CR-048' => '3464130002124',
+            'CR-049' => '5412535000151',
+            'CR-050' => '6111245661179',
+            'CR-051' => '6043000021075',
+            'CR-052' => '6043000021082',
+            'CR-054' => '8436007954183',
+            'CR-056' => '8682084236623',
+            'CR-058' => '8412604984433',
+            'CR-059' => '6181002002415',
+            'CR-060' => '300258901198',
+            'CR-061' => '8716200348089',
+            'CR-062' => '6949284600121',
+            'CR-064' => '8413080029700',
+            'CR-083' => '3155250340141',
+            'CR-086' => '6046000051646',
+        ];
+
+        $packagingBarcodes = [
+            'CR-005' => ['6000.00' => '6111251460476'],
+            'CR-008' => ['12000.00' => '6972973760066'],
+            'CR-009' => ['10000.00' => '8690946350936'],
+            'CR-011' => ['1000.00' => '5600395032379'],
+            'CR-012' => ['21600.00' => '8436007954749'],
+            'CR-013' => ['4680.00' => '7613039490266'],
+            'CR-014' => ['500.00' => '5000108478119'],
+            'CR-015' => ['500.00' => '005601330037'],
+            'CR-016' => ['1000.00' => '6044000170428'],
+            'CR-017' => ['5000.00' => '6111246930038'],
+            'CR-019' => ['650.00' => '8691573099670'],
+            'CR-020' => ['160.00' => '9581133172006'],
+            'CR-053' => ['25.00' => '6972369930301'],
+            'CR-063' => ['100.00' => '6043000031067'],
+            'CR-065' => ['750.00' => '80176800'],
+            'CR-066' => ['500.00' => '6111021013208'],
+            'CR-068' => ['4800.00' => '6111259731387'],
+            'CR-069' => ['300.00' => '6111259733855'],
+            'CR-070' => ['1500.00' => '6780201379610'],
+            'CR-071' => ['4800.00' => '6223001877356'],
+            'CR-082' => ['1.00' => '3228020490336'],
+            'CR-085' => ['1000.00' => '6111251751888'],
+            'CR-087' => ['9000.00' => '8410498010238'],
+        ];
+
         /*
          * Produits « consommables » = vendus tels quels au POS catering (is_consumable + sale_price).
          * Tout le catalogue ci-dessus est de la matière première, du jetable ou de l'entretien :
@@ -158,7 +229,7 @@ class ComplexRoyalProductSeeder extends Seeder
         $createdProductCount = 0;
         $existingProductCount = 0;
 
-        DB::transaction(function () use ($products, $consumables, $legacyNames, &$createdProductCount, &$existingProductCount): void {
+        DB::transaction(function () use ($products, $consumables, $legacyNames, $productBarcodes, $packagingBarcodes, &$createdProductCount, &$existingProductCount): void {
             $units = [
                 'g' => ['name' => 'Gramme', 'symbol' => 'g'],
                 'mL' => ['name' => 'Millilitre', 'symbol' => 'mL'],
@@ -193,6 +264,7 @@ class ComplexRoyalProductSeeder extends Seeder
                     $product->fill([
                         'name' => $name,
                         'reference' => $reference,
+                        'barcode' => $productBarcodes[$reference] ?? null,
                         'unit_id' => $unitId,
                         'product_category_id' => $category->id,
                         'packaging_id' => $mainPackaging->id,
@@ -206,16 +278,33 @@ class ComplexRoyalProductSeeder extends Seeder
                     $existingProductCount++;
                     if ($product->name !== $name) {
                         $product->name = $name;
+                    }
+                    if ($product->barcode === null && isset($productBarcodes[$reference])) {
+                        $product->barcode = $productBarcodes[$reference];
+                    }
+                    if ($product->isDirty()) {
                         $product->save();
                     }
                     $mainPackaging = Packaging::firstOrCreate(['name' => $mainPackagingName]);
                 }
 
-                $this->saveProductPackaging($product->id, $mainPackaging->id, $mainQuantity);
+                $mainBarcodeKey = $mainQuantity === null ? null : number_format((float) $mainQuantity, 2, '.', '');
+                $this->saveProductPackaging(
+                    $product->id,
+                    $mainPackaging->id,
+                    $mainQuantity,
+                    $packagingBarcodes[$reference][$mainBarcodeKey] ?? null
+                );
 
                 if (isset($row[6], $row[7])) {
                     $innerPackaging = Packaging::firstOrCreate(['name' => $row[6]]);
-                    $this->saveProductPackaging($product->id, $innerPackaging->id, $row[7]);
+                    $innerBarcodeKey = number_format((float) $row[7], 2, '.', '');
+                    $this->saveProductPackaging(
+                        $product->id,
+                        $innerPackaging->id,
+                        $row[7],
+                        $packagingBarcodes[$reference][$innerBarcodeKey] ?? null
+                    );
                 }
             }
         });
@@ -226,15 +315,20 @@ class ComplexRoyalProductSeeder extends Seeder
         );
     }
 
-    private function saveProductPackaging(int $productId, int $packagingId, ?int $quantity): void
+    private function saveProductPackaging(int $productId, int $packagingId, ?int $quantity, ?string $barcode = null): void
     {
         if ($quantity === null || $quantity <= 0) {
             return;
         }
 
-        ProductPackaging::firstOrCreate(
+        $productPackaging = ProductPackaging::firstOrCreate(
             ['product_id' => $productId, 'packaging_id' => $packagingId],
             ['quantity' => $quantity]
         );
+
+        if ($productPackaging->barcode === null && $barcode !== null) {
+            $productPackaging->barcode = $barcode;
+            $productPackaging->save();
+        }
     }
 }

@@ -43,6 +43,7 @@ class ComplexRoyalProductSeederTest extends TestCase
             $table->id();
             $table->string('name');
             $table->string('reference')->nullable()->unique();
+            $table->string('barcode', 64)->nullable()->unique();
             $table->boolean('is_bulk')->default(false);
             $table->boolean('is_consumable')->default(false);
             $table->decimal('sale_price', 10, 2)->nullable();
@@ -57,6 +58,7 @@ class ComplexRoyalProductSeederTest extends TestCase
             $table->foreignId('product_id')->constrained();
             $table->foreignId('packaging_id')->constrained();
             $table->decimal('quantity', 10, 2);
+            $table->string('barcode', 64)->nullable()->unique();
             $table->timestamps();
         });
 
@@ -98,6 +100,7 @@ class ComplexRoyalProductSeederTest extends TestCase
         $existingCatalogProduct = Product::create([
             'name' => 'Riz cassé personnalisé',
             'reference' => 'CR-001',
+            'barcode' => 'LOCAL-CR001',
             'is_bulk' => true,
             'unit_id' => $oldUnit->id,
             'product_category_id' => $oldCategory->id,
@@ -154,6 +157,7 @@ class ComplexRoyalProductSeederTest extends TestCase
 
         $existingCatalogProduct->refresh();
         $this->assertSame('Riz cassé', $existingCatalogProduct->name);
+        $this->assertSame('LOCAL-CR001', $existingCatalogProduct->barcode);
         $this->assertTrue($existingCatalogProduct->is_bulk);
         $this->assertSame($oldUnit->id, $existingCatalogProduct->unit_id);
         $this->assertSame($oldCategory->id, $existingCatalogProduct->product_category_id);
@@ -171,6 +175,11 @@ class ComplexRoyalProductSeederTest extends TestCase
         $this->assertSame(1.0, (float) ProductPackaging::where('product_id', $forks->id)
             ->whereHas('packaging', fn ($query) => $query->where('name', 'Pièce'))
             ->value('quantity'));
+
+        $this->assertSame('8410300342465', Product::where('reference', 'CR-042')->value('barcode'));
+        $this->assertSame('6111251460476', ProductPackaging::whereHas('product', fn ($query) => $query->where('reference', 'CR-005'))
+            ->where('quantity', 6000)
+            ->value('barcode'));
     }
 
     public function test_it_renames_legacy_catalog_names_without_creating_duplicates_or_changing_stock(): void
