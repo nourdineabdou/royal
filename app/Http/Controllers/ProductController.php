@@ -67,6 +67,8 @@ class ProductController extends Controller
             'min_stock_display'     => 'nullable|numeric|min:0|max:99999999',
             'packaging_barcode'     => 'nullable|array',
             'packaging_barcode.*'   => 'nullable|string|max:64',
+            'packaging_note'        => 'nullable|array',
+            'packaging_note.*'      => 'nullable|string|max:255',
         ]);
 
         $validated['is_bulk'] = $request->boolean('is_bulk');
@@ -78,7 +80,8 @@ class ProductController extends Controller
         $packagingIds = $validated['packaging_id'] ?? [];
         $packagingQuantities = $validated['packaging_quantity'] ?? [];
         $packagingBarcodes = $validated['packaging_barcode'] ?? [];
-        unset($validated['packaging_id'], $validated['packaging_quantity'], $validated['packaging_barcode']);
+        $packagingNotes = $validated['packaging_note'] ?? [];
+        unset($validated['packaging_id'], $validated['packaging_quantity'], $validated['packaging_barcode'], $validated['packaging_note']);
         $validated['packaging_id'] = $packagingIds[0] ?? null;
         $validated['barcode'] = Barcode::normalize($validated['barcode'] ?? '') ?: null;
         $validated['min_stock'] = $this->minStockFromDisplay($validated['min_stock_display'] ?? null, (int) $validated['unit_id']);
@@ -86,9 +89,9 @@ class ProductController extends Controller
 
         $this->checkBarcodes(null, $validated['barcode'], $packagingIds, $packagingBarcodes);
 
-        $product = DB::transaction(function () use ($validated, $packagingIds, $packagingQuantities, $packagingBarcodes) {
+        $product = DB::transaction(function () use ($validated, $packagingIds, $packagingQuantities, $packagingBarcodes, $packagingNotes) {
             $product = Product::create($validated);
-            $this->syncPackagings($product, $packagingIds, $packagingQuantities, $packagingBarcodes);
+            $this->syncPackagings($product, $packagingIds, $packagingQuantities, $packagingBarcodes, $packagingNotes);
             return $product;
         });
 
@@ -121,6 +124,8 @@ class ProductController extends Controller
             'min_stock_display'     => 'nullable|numeric|min:0|max:99999999',
             'packaging_barcode'     => 'nullable|array',
             'packaging_barcode.*'   => 'nullable|string|max:64',
+            'packaging_note'        => 'nullable|array',
+            'packaging_note.*'      => 'nullable|string|max:255',
         ]);
 
         $validated['is_bulk'] = $request->boolean('is_bulk');
@@ -132,7 +137,8 @@ class ProductController extends Controller
         $packagingIds = $validated['packaging_id'] ?? [];
         $packagingQuantities = $validated['packaging_quantity'] ?? [];
         $packagingBarcodes = $validated['packaging_barcode'] ?? [];
-        unset($validated['packaging_id'], $validated['packaging_quantity'], $validated['packaging_barcode']);
+        $packagingNotes = $validated['packaging_note'] ?? [];
+        unset($validated['packaging_id'], $validated['packaging_quantity'], $validated['packaging_barcode'], $validated['packaging_note']);
         $validated['packaging_id'] = $packagingIds[0] ?? null;
         $validated['barcode'] = Barcode::normalize($validated['barcode'] ?? '') ?: null;
         $validated['min_stock'] = $this->minStockFromDisplay($validated['min_stock_display'] ?? null, (int) $validated['unit_id']);
@@ -140,9 +146,9 @@ class ProductController extends Controller
 
         $this->checkBarcodes($product, $validated['barcode'], $packagingIds, $packagingBarcodes);
 
-        DB::transaction(function () use ($product, $validated, $packagingIds, $packagingQuantities, $packagingBarcodes) {
+        DB::transaction(function () use ($product, $validated, $packagingIds, $packagingQuantities, $packagingBarcodes, $packagingNotes) {
             $product->update($validated);
-            $this->syncPackagings($product, $packagingIds, $packagingQuantities, $packagingBarcodes);
+            $this->syncPackagings($product, $packagingIds, $packagingQuantities, $packagingBarcodes, $packagingNotes);
         });
 
         return redirect()->route('purchases.products.index')->with('success', 'Produit mis à jour avec succès!');
@@ -217,7 +223,7 @@ class ProductController extends Controller
      * Each packaging is independent — its quantity always converts to the product's base unit_id
      * (kg/g/L/mL), never to another packaging. See the Odoo/SAP "flat packaging" pattern.
      */
-    private function syncPackagings(Product $product, array $packagingIds, array $quantities, array $barcodes = []): void
+    private function syncPackagings(Product $product, array $packagingIds, array $quantities, array $barcodes = [], array $notes = []): void
     {
         // Libère d'abord les codes de ce produit : un code peut passer d'un conditionnement à l'autre
         // sans heurter l'index unique.
@@ -231,7 +237,11 @@ class ProductController extends Controller
             }
             $pp = ProductPackaging::updateOrCreate(
                 ['product_id' => $product->id, 'packaging_id' => $pkgId],
-                ['quantity' => $qty, 'barcode' => Barcode::normalize($barcodes[$i] ?? '') ?: null]
+                [
+                    'quantity' => $qty,
+                    'barcode'  => Barcode::normalize($barcodes[$i] ?? '') ?: null,
+                    'note'     => trim((string) ($notes[$i] ?? '')) ?: null,
+                ]
             );
             $keepIds[] = $pp->packaging_id;
         }

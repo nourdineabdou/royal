@@ -1,4 +1,4 @@
-{{-- Un emballage du produit : type, contenance, code-barres (+ caméra). Variables : $row, $packagings. --}}
+{{-- Un emballage du produit : type, contenance (saisie ou « Contient N × autre emballage »), remarque, code-barres (+ caméra). Variables : $row, $packagings. --}}
 <div class="packaging-row rounded-xl border border-gray-200 bg-gray-50 p-3 sm:p-4 space-y-3">
     <div class="flex items-center justify-between gap-2">
         <p class="text-sm font-bold text-gray-700">Emballage <span class="pkg-num"></span></p>
@@ -24,7 +24,30 @@
                        value="{{ $row['quantity'] }}" class="w-full min-w-0 px-3 py-3 text-base focus:outline-none">
                 <span class="pkg-unit px-3 self-stretch flex items-center bg-gray-100 text-sm font-semibold text-gray-600"></span>
             </div>
+            <p class="pkg-total text-xs font-semibold text-indigo-700 mt-1"></p>
         </div>
+    </div>
+
+    {{-- Calcul automatique : « Contient 12 × Paquet 400 g » → contenance = 12 × 400 g = 4,8 kg (champs non envoyés) --}}
+    <div class="pkg-contains-box rounded-lg bg-white border border-dashed border-gray-300 p-2.5">
+        <label class="block text-xs font-semibold text-gray-600 mb-1">Contient <span class="font-normal text-gray-400">(optionnel — calcule la contenance tout seul)</span></label>
+        <div class="flex items-center gap-2">
+            <input type="number" step="any" min="1" inputmode="decimal" placeholder="Ex : 12"
+                   class="pkg-count w-20 shrink-0 px-3 py-2.5 border border-gray-300 rounded-xl bg-white text-base focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            <span class="text-gray-500 font-bold">×</span>
+            <div class="flex-1 min-w-0">
+                <select class="pkg-inner w-full px-3 py-2.5 border border-gray-300 rounded-xl bg-white text-base" style="width:100%">
+                    <option value="">— emballage contenu —</option>
+                </select>
+            </div>
+        </div>
+    </div>
+
+    <div>
+        <label class="block text-xs font-semibold text-gray-600 mb-1">Remarque <span class="font-normal text-gray-400">(optionnel)</span></label>
+        <input type="text" name="packaging_note[]" maxlength="255" placeholder="Ex : carton fournisseur, 2 rangées de 6"
+               value="{{ $row['note'] ?? '' }}"
+               class="w-full px-3 py-3 border border-gray-300 rounded-xl bg-white text-base focus:outline-none focus:ring-2 focus:ring-indigo-500">
     </div>
 
     <div>

@@ -12,8 +12,8 @@
 
     $oldIds = old('packaging_id');
     $rows = $oldIds !== null
-        ? collect($oldIds)->map(fn ($id, $i) => ['packaging_id' => $id, 'quantity' => old('packaging_quantity')[$i] ?? null, 'barcode' => old('packaging_barcode')[$i] ?? null])
-        : ($product ? $product->productPackagings->map(fn ($pp) => ['packaging_id' => $pp->packaging_id, 'quantity' => $pp->quantity, 'barcode' => $pp->barcode]) : collect());
+        ? collect($oldIds)->map(fn ($id, $i) => ['packaging_id' => $id, 'quantity' => old('packaging_quantity')[$i] ?? null, 'barcode' => old('packaging_barcode')[$i] ?? null, 'note' => old('packaging_note')[$i] ?? null])
+        : ($product ? $product->productPackagings->map(fn ($pp) => ['packaging_id' => $pp->packaging_id, 'quantity' => $pp->quantity, 'barcode' => $pp->barcode, 'note' => $pp->note]) : collect());
     $minValue = old('min_stock_display', $product && $product->min_stock !== null
         ? round($product->min_stock / \App\Support\Qty::displayUnit($product->unit->symbol ?? '')['factor'], 3) : '');
 @endphp
@@ -125,7 +125,7 @@
 </div>
 
 <template id="packaging-row-template">
-    @include('parameters.products._packaging-row', ['row' => ['packaging_id' => null, 'quantity' => null, 'barcode' => null]])
+    @include('parameters.products._packaging-row', ['row' => ['packaging_id' => null, 'quantity' => null, 'barcode' => null, 'note' => null]])
 </template>
 
 <script>
@@ -140,11 +140,110 @@
         const sym = unitSymbol();
         document.getElementById('min_stock_unit').textContent = ({ g: 'kg', ml: 'L' })[sym.toLowerCase()] || sym;
         document.querySelectorAll('.pkg-unit').forEach(s => s.textContent = sym || 'unités');
+        refreshContains();
     }
     unitSel.addEventListener('change', showUnits);
     if (window.jQuery) jQuery(unitSel).on('change', showUnits);
 
     const rows = document.getElementById('packaging-rows');
+
+    // ── « Contient 12 × Paquet 400 g » : calcule la contenance d'un emballage à partir d'un autre ──
+    let uidSeq = 0;
+    const uid = r => r.dataset.uid || (r.dataset.uid = 'r' + (++uidSeq));
+    const qtyOf = r => parseFloat(r.querySelector('input[name="packaging_quantity[]"]').value) || 0;
+    const pkgName = r => { const s = r.querySelector('select[name="packaging_id[]"]'); return s.value ? (s.selectedOptions[0]?.text || '').trim() : ''; };
+    const fmt = n => (Math.round(n * 1000) / 1000).toLocaleString('fr-FR', { maximumFractionDigits: 3 });
+    // 4800 g → « 4,8 kg », 750 mL → « 750 mL », 12 pièces → « 12 pièce »
+    function pretty(q) {
+        const sym = unitSymbol(), low = sym.toLowerCase();
+        if (low === 'g' && q >= 1000) return fmt(q / 1000) + ' kg';
+        if (low === 'ml' && q >= 1000) return fmt(q / 1000) + ' L';
+        return fmt(q) + ' ' + (sym || 'unités');
+    }
+    const allRows = () => [...rows.querySelectorAll('.packaging-row')];
+    const byUid = id => allRows().find(r => r.dataset.uid === id);
+    const setQty = (r, q) => { r.querySelector('input[name="packaging_quantity[]"]').value = Math.round(q * 100) / 100; };
+
+    // Remplit la liste « emballage contenu » avec les autres emballages déjà saisis
+    function fillInnerOptions() {
+        const list = allRows();
+        list.forEach(uid);
+        list.forEach(r => {
+            const sel = r.querySelector('.pkg-inner');
+            const current = sel.value;
+            sel.innerHTML = '<option value="">— emballage contenu —</option>';
+            list.forEach(o => {
+                if (o === r || !pkgName(o) || qtyOf(o) <= 0) return;
+                const opt = new Option(pkgName(o) + ' (' + pretty(qtyOf(o)) + ')', o.dataset.uid);
+                opt.selected = o.dataset.uid === current;
+                sel.add(opt);
+            });
+            if (window.jQuery && sel.classList.contains('select2-hidden-accessible')) jQuery(sel).trigger('change.select2');
+        });
+    }
+    // Recalcule chaque emballage qui en contient un autre (plusieurs passes : Paquet → Carton → Palette)
+    function computeContains() {
+        for (let pass = 0; pass < 5; pass++) {
+            allRows().forEach(r => {
+                const n = parseFloat(r.querySelector('.pkg-count').value) || 0;
+                const inner = byUid(r.querySelector('.pkg-inner').value);
+                // (on ignore une boucle « A contient B, B contient A »)
+                if (n > 0 && inner && inner !== r && inner.querySelector('.pkg-inner').value !== r.dataset.uid && qtyOf(inner) > 0) setQty(r, n * qtyOf(inner));
+            });
+        }
+    }
+    function showTotals() {
+        allRows().forEach(r => {
+            const q = qtyOf(r), name = pkgName(r);
+            const n = parseFloat(r.querySelector('.pkg-count').value) || 0;
+            const inner = byUid(r.querySelector('.pkg-inner').value);
+            let txt = '';
+            if (q > 0) {
+                txt = '= ' + pretty(q) + (name ? ' par ' + name : '');
+                if (n > 0 && inner) txt = n + ' × ' + pkgName(inner) + ' ' + txt;
+            }
+            r.querySelector('.pkg-total').textContent = txt;
+        });
+    }
+    function refreshContains() {
+        computeContains();
+        fillInnerOptions();
+        showTotals();
+    }
+    // À l'ouverture : retrouve « Carton = 12 × Paquet » à partir des contenances déjà enregistrées
+    function guessContains() {
+        const list = allRows();
+        list.forEach(uid);
+        list.forEach(r => {
+            const q = qtyOf(r);
+            if (q <= 0) return;
+            const inner = list
+                .filter(o => o !== r && qtyOf(o) > 0 && qtyOf(o) < q && Math.abs(q / qtyOf(o) - Math.round(q / qtyOf(o))) < 1e-6)
+                .sort((a, b) => qtyOf(b) - qtyOf(a))[0];
+            if (!inner) return;
+            r.querySelector('.pkg-count').value = Math.round(q / qtyOf(inner));
+            r.dataset.guessInner = inner.dataset.uid;
+        });
+        fillInnerOptions();
+        list.forEach(r => {
+            if (!r.dataset.guessInner) return;
+            const sel = r.querySelector('.pkg-inner');
+            sel.value = r.dataset.guessInner;
+            if (window.jQuery && sel.classList.contains('select2-hidden-accessible')) jQuery(sel).trigger('change.select2');
+            delete r.dataset.guessInner;
+        });
+    }
+    // Contenance tapée à la main : on garde « Contient » seulement si le calcul tombe juste
+    rows.addEventListener('input', e => {
+        if (!e.target.matches('input[name="packaging_quantity[]"]')) return;
+        const r = e.target.closest('.packaging-row');
+        const inner = byUid(r.querySelector('.pkg-inner').value);
+        if (!inner || qtyOf(inner) <= 0) return;
+        const ratio = qtyOf(r) / qtyOf(inner);
+        r.querySelector('.pkg-count').value = Math.abs(ratio - Math.round(ratio)) < 1e-6 && ratio >= 1 ? Math.round(ratio) : '';
+    }, true);
+    if (window.jQuery) jQuery(rows).on('change', 'select', () => renumber());
+
     function renumber() {
         const list = rows.querySelectorAll('.packaging-row');
         list.forEach((r, i) => r.querySelector('.pkg-num').textContent = i + 1);
@@ -186,6 +285,7 @@
     const syncPrice = () => { if (!consumable.checked) price.value = ''; };
     consumable.addEventListener('change', syncPrice);
     syncPrice();
+    guessContains();
     renumber();
 })();
 </script>

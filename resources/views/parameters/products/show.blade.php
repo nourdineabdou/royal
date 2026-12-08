@@ -57,6 +57,9 @@
                                 @if($pp->barcode)
                                     <span class="block text-xs font-mono text-gray-400"><i class="fas fa-barcode mr-1"></i>{{ $pp->barcode }}</span>
                                 @endif
+                                @if($pp->note)
+                                    <span class="block text-sm font-normal text-amber-700"><i class="fas fa-comment-dots mr-1"></i>{{ $pp->note }}</span>
+                                @endif
                             </p>
                         </div>
                     @empty

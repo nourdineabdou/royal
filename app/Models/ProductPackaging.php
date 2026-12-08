@@ -14,7 +14,7 @@ use Illuminate\Support\Collection;
  */
 class ProductPackaging extends Model
 {
-    protected $fillable = ['product_id', 'packaging_id', 'quantity', 'barcode'];
+    protected $fillable = ['product_id', 'packaging_id', 'quantity', 'barcode', 'note'];
 
     protected $casts = [
         'quantity' => 'decimal:2',
