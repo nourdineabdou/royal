@@ -163,10 +163,7 @@ class StockScanController extends Controller
         ]);
     }
 
-    /**
-     * Associe un code inconnu à un produit : unité de base, emballage existant,
-     * ou nouvel emballage (créé à la volée avec sa contenance).
-     */
+    /** Associe un code inconnu à un emballage existant ou à un nouvel emballage. */
     public function link(Request $request)
     {
         $this->perm('products.edit');
@@ -174,7 +171,7 @@ class StockScanController extends Controller
         $data = $request->validate([
             'code'                 => 'required|string|max:64',
             'product_id'           => 'required|exists:products,id',
-            'target'               => 'required|string', // "base" | "pp:{id}" | "new"
+            'target'               => ['required', 'string', 'regex:/^(new|pp:\d+)$/'],
             'packaging_name'       => 'required_if:target,new|nullable|string|max:255',
             'packaging_quantity'   => 'required_if:target,new|nullable|numeric|gt:0|max:99999999',
         ], [
@@ -186,18 +183,13 @@ class StockScanController extends Controller
         $product = Product::findOrFail($data['product_id']);
 
         if ($found = Barcode::resolve($code)) {
-            $where = $found['packaging'] ? ($found['packaging']->packaging->name ?? 'emballage') : 'unité de base';
+            $where = $found['packaging']->packaging->name ?? 'emballage';
             throw ValidationException::withMessages([
                 'code' => "Ce code est déjà associé à « {$found['product']->name} » ({$where}).",
             ]);
         }
 
         DB::transaction(function () use ($data, $code, $product) {
-            if ($data['target'] === 'base') {
-                $product->update(['barcode' => $code]);
-                return;
-            }
-
             if ($data['target'] === 'new') {
                 $packaging = Packaging::firstOrCreate(['name' => trim($data['packaging_name'])]);
                 $pp = ProductPackaging::firstOrNew(['product_id' => $product->id, 'packaging_id' => $packaging->id]);

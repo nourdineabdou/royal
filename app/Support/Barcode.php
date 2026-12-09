@@ -8,9 +8,8 @@ use App\Models\ProductPackaging;
 /**
  * Résolution des codes-barres produits.
  *
- * Un code peut désigner :
- *  - l'unité de base d'un produit (products.barcode)          → facteur 1
- *  - un conditionnement du produit (product_packagings.barcode) → facteur = quantity
+ * Un code désigne un conditionnement du produit
+ * (product_packagings.barcode) → facteur = quantity.
  *
  * Les douchettes et caméras ne renvoient pas toujours le même format pour un même article
  * (UPC-A 12 chiffres vs EAN-13 avec un 0 devant, GTIN-14…). On compare donc aussi
@@ -46,7 +45,7 @@ class Barcode
     }
 
     /**
-     * @return array{product: Product, packaging: ?ProductPackaging, factor: float}|null
+     * @return array{product: Product, packaging: ProductPackaging, factor: float}|null
      */
     public static function resolve(?string $code): ?array
     {
@@ -60,11 +59,6 @@ class Barcode
             return ['product' => $pp->product, 'packaging' => $pp, 'factor' => (float) $pp->quantity];
         }
 
-        $product = Product::with('unit')->whereIn('barcode', $variants)->first();
-        if ($product) {
-            return ['product' => $product, 'packaging' => null, 'factor' => 1.0];
-        }
-
         return null;
     }
 
@@ -72,7 +66,7 @@ class Barcode
      * Description lisible de l'article qui utilise déjà ce code, ou null s'il est libre.
      * $ignore permet d'exclure l'enregistrement en cours de modification.
      */
-    public static function owner(?string $code, ?Product $ignoreProduct = null, ?ProductPackaging $ignorePackaging = null): ?string
+    public static function owner(?string $code, ?ProductPackaging $ignorePackaging = null): ?string
     {
         $variants = self::variants((string) $code);
         if (!$variants) {
@@ -86,10 +80,6 @@ class Barcode
             return ($pp->product->name ?? 'Produit') . ' — ' . ($pp->packaging->name ?? 'conditionnement');
         }
 
-        $product = Product::whereIn('barcode', $variants)
-            ->when($ignoreProduct?->exists, fn ($q) => $q->where('id', '!=', $ignoreProduct->id))
-            ->first();
-
-        return $product ? $product->name . ' (unité de base)' : null;
+        return null;
     }
 }

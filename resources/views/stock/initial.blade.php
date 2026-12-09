@@ -158,17 +158,15 @@
     const $id = id => document.getElementById(id);
     const prod = $id('prod'), qty = $id('qty'), scan = $id('scanCode');
 
-    // Index des codes-barres : code -> { pid, pack } (pack = id de l'emballage, ou 'u' = 1 unité de base)
+    // Index des codes-barres des emballages : code -> { pid, pack }.
     const CODES = new Map();
     CATALOG.forEach(p => {
-        if (p.barcode) CODES.set(norm(p.barcode), { pid: String(p.id), pack: 'u' });
         p.packagings.forEach(pp => { if (pp.barcode) CODES.set(norm(pp.barcode), { pid: String(p.id), pack: String(pp.id) }); });
     });
 
-    // Choix possibles pour un produit : ses emballages, 1 unité (si code de base), en vrac
+    // Choix possibles pour un produit : ses emballages ou la quantité en vrac.
     function choices(p) {
         const d = disp(p.unit), list = p.packagings.map(pp => ({ id: String(pp.id), name: pp.name, f: pp.qty, hint: friendly(pp.qty, p.unit) }));
-        if (p.barcode) list.push({ id: 'u', name: 'À l\'unité', f: 1, hint: '1 ' + (p.unit || 'unité') });
         list.push({ id: 'v', name: 'En vrac', f: d[1], hint: 'en ' + d[0], bulk: true });
         return list;
     }

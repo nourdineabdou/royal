@@ -28,7 +28,6 @@ class ScanCatalog
             'ref'        => $p->reference,
             'unit'       => $p->unit->symbol ?? '',
             'bulk'       => (bool) $p->is_bulk,
-            'barcode'    => $p->barcode,
             'packagings' => $p->productPackagings
                 ->sortByDesc(fn ($pp) => (float) $pp->quantity)
                 ->map(fn (ProductPackaging $pp) => [

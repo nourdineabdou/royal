@@ -330,5 +330,5 @@ class ComplexRoyalProductSeeder extends Seeder
             $productPackaging->barcode = $barcode;
             $productPackaging->save();
         }
-    }
+   }
 }

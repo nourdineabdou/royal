@@ -7,6 +7,8 @@ use App\Models\Product;
 use App\Models\ProductCategory;
 use App\Models\ProductPackaging;
 use App\Models\Unit;
+use App\Support\Barcode;
+use App\Support\ScanCatalog;
 use Database\Seeders\ComplexRoyalProductSeeder;
 use Database\Seeders\ProductNameUpdateSeeder;
 use Illuminate\Database\Schema\Blueprint;
@@ -212,6 +214,27 @@ class ComplexRoyalProductSeederTest extends TestCase
             ->where('stock_id', $stockId)
             ->where('product_id', $product->id)
             ->value('quantity'));
+    }
+
+    public function test_it_only_resolves_packaging_barcodes_not_base_unit_barcodes(): void
+    {
+        $unit = Unit::create(['name' => 'Gramme', 'symbol' => 'g']);
+        $packaging = Packaging::create(['name' => 'Sac']);
+        $product = Product::create([
+            'name' => 'Farine de test',
+            'unit_id' => $unit->id,
+            'barcode' => 'BASE-001',
+        ]);
+        $productPackaging = ProductPackaging::create([
+            'product_id' => $product->id,
+            'packaging_id' => $packaging->id,
+            'quantity' => 1000,
+            'barcode' => 'PACK-001',
+        ]);
+
+        $this->assertNull(Barcode::resolve('BASE-001'));
+        $this->assertSame($productPackaging->id, Barcode::resolve('PACK-001')['packaging']->id);
+        $this->assertArrayNotHasKey('barcode', ScanCatalog::entry($product));
     }
 
     public function test_name_update_seeder_only_renames_existing_products(): void

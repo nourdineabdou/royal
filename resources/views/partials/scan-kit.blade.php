@@ -115,7 +115,6 @@ window.ScanKit = function (opts) {
     kit.indexProduct = p => {
         for (const [k, v] of codeIndex) if (v.pid === p.id) codeIndex.delete(k);
         products.set(p.id, p);
-        if (p.barcode) variants(p.barcode).forEach(v => codeIndex.set(v, { pid: p.id, ppid: null }));
         p.packagings.forEach(pp => { if (pp.barcode) variants(pp.barcode).forEach(v => codeIndex.set(v, { pid: p.id, ppid: pp.id })); });
     };
     (opts.catalog || []).forEach(kit.indexProduct);
@@ -338,7 +337,6 @@ window.ScanKit = function (opts) {
         const replaced = code => code ? ' · <span class="text-amber-600">remplace le code ' + esc(code) + '</span>' : '';
         let html = p.packagings.map((pp, i) =>
             opt('pp:' + pp.id, esc(pp.name), '1 = ' + kit.friendly(pp.qty, p.unit) + (pp.breakdown ? ' · ' + esc(pp.breakdown) : '') + replaced(pp.barcode), i === 0)).join('');
-        html += opt('base', 'Unité de base', '1 = 1 ' + esc(p.unit) + replaced(p.barcode), p.packagings.length === 0);
         html += opt('new', '<i class="fa-solid fa-plus mr-1"></i>Nouvel emballage', 'Bouteille, pack, caisse… avec sa contenance', false);
         $id('linkTargets').innerHTML = html;
         toggleNewBox();

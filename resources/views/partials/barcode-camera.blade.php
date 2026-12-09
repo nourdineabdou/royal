@@ -1,12 +1,12 @@
 {{--
-    Bouton « caméra » à côté des champs code-barres d'un formulaire (fiche produit : unité de base
-    et chaque emballage). Sur téléphone : on touche le bouton, on vise le code, il se remplit tout seul.
+    Bouton « caméra » à côté des champs code-barres d'emballage. Sur téléphone : on touche le bouton,
+    on vise le code, il se remplit tout seul.
 
     Les champs concernés sont trouvés automatiquement (sélecteur ci-dessous), y compris les lignes
     d'emballage ajoutées après le chargement de la page.
     Utilise html5-qrcode, comme la page « Scanner une sortie ». La caméra exige HTTPS (ou localhost).
 --}}
-@php $selector = $selector ?? 'input[name="barcode"], input[name="packaging_barcode[]"]'; @endphp
+@php $selector = $selector ?? 'input[name="packaging_barcode[]"]'; @endphp
 
 <div id="bcCam" class="hidden fixed inset-0 z-[70] bg-black/90 flex flex-col">
     <div class="flex items-center justify-between gap-3 px-4 py-3 text-white">
@@ -47,14 +47,13 @@
         if (input.dataset.bcCam) return;
         input.dataset.bcCam = '1';
         const wrap = document.createElement('div');
-        // Code de l'unité de base : pleine largeur. Emballage : pleine largeur sur téléphone.
-        wrap.className = input.name === 'barcode' ? 'flex gap-2 w-full' : 'flex gap-1 w-full sm:w-auto';
+        wrap.className = 'flex gap-1 w-full sm:w-auto';
         input.parentNode.insertBefore(wrap, input);
         wrap.appendChild(input);
         input.classList.remove('w-full', 'w-48', 'text-sm');
         input.classList.add('flex-1', 'min-w-0', 'bg-white');
         input.style.fontSize = window.matchMedia('(min-width: 640px)').matches ? '' : '16px'; // évite le zoom iOS
-        if (input.name !== 'barcode') input.classList.add('sm:w-48');
+        input.classList.add('sm:w-48');
         input.setAttribute('inputmode', 'numeric');
         const btn = document.createElement('button');
         btn.type = 'button';
@@ -76,7 +75,6 @@
     // ── Fenêtre caméra ──────────────────────────────────────────────────────
     function labelFor(input) {
         if (input.dataset.bcLabel) return input.dataset.bcLabel;
-        if (input.name === 'barcode') return 'Unité de base';
         const row = input.closest('.packaging-row');
         const sel = row && row.querySelector('select');
         const name = sel && sel.value ? sel.options[sel.selectedIndex].text : '';

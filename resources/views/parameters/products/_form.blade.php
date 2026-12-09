@@ -12,8 +12,12 @@
 
     $oldIds = old('packaging_id');
     $rows = $oldIds !== null
-        ? collect($oldIds)->map(fn ($id, $i) => ['packaging_id' => $id, 'quantity' => old('packaging_quantity')[$i] ?? null, 'barcode' => old('packaging_barcode')[$i] ?? null, 'note' => old('packaging_note')[$i] ?? null])
-        : ($product ? $product->productPackagings->map(fn ($pp) => ['packaging_id' => $pp->packaging_id, 'quantity' => $pp->quantity, 'barcode' => $pp->barcode, 'note' => $pp->note]) : collect());
+        ? collect($oldIds)->map(fn ($id, $i) => ['packaging_id' => $id, 'quantity' => old('packaging_quantity')[$i] ?? null, 'unit' => old('packaging_unit')[$i] ?? null, 'barcode' => old('packaging_barcode')[$i] ?? null, 'note' => old('packaging_note')[$i] ?? null])
+        : ($product ? $product->productPackagings->map(fn ($pp) => ['packaging_id' => $pp->packaging_id, 'quantity' => $pp->quantity, 'unit' => $pp->quantity_unit, 'barcode' => $pp->barcode, 'note' => $pp->note]) : collect());
+    $currentUnit = $units->firstWhere('id', old('unit_id', $product->unit_id ?? null));
+    $baseSymbol = $currentUnit->symbol ?? '';
+    $defaultPackagingUnit = strtolower(\App\Support\Qty::displayUnit($baseSymbol)['label']);
+    $packagingUnits = \App\Support\Qty::inputUnits($baseSymbol);
     $minValue = old('min_stock_display', $product && $product->min_stock !== null
         ? round($product->min_stock / \App\Support\Qty::displayUnit($product->unit->symbol ?? '')['factor'], 3) : '');
 @endphp
@@ -52,18 +56,7 @@
                         <option value="{{ $unit->id }}" @selected(old('unit_id', $product->unit_id ?? null) == $unit->id)>{{ $unit->name }} ({{ $unit->symbol }})</option>
                     @endforeach
                 </select>
-                <p class="{{ $help }}">Unité divisible (kg, g, L, mL, pièce…), jamais un emballage comme « bouteille » ou « caisse ».</p>
-            </div>
-
-            <div>
-                <label for="barcode" class="{{ $label }}"><i class="fas fa-barcode mr-1 text-gray-500"></i>Code-barres de l'unité <span class="font-normal text-gray-400">(optionnel)</span></label>
-                <div class="flex gap-2">
-                    <input type="text" id="barcode" name="barcode" data-bc-cam="1" inputmode="numeric" maxlength="64" autocomplete="off"
-                           placeholder="Scanner ou taper" value="{{ old('barcode', $product->barcode ?? '') }}"
-                           class="{{ $input }} flex-1 min-w-0 font-mono @error('barcode') border-red-500 @enderror">
-                    <button type="button" class="{{ $scanBtn }}" title="Scanner avec la caméra"><i class="fas fa-camera"></i><span>Scanner</span></button>
-                </div>
-                <p class="{{ $help }}">1 scan = 1 unité. Pour une bouteille, une caisse, un carton… mettez le code sur l'emballage, plus bas.</p>
+                <p class="{{ $help }}">Unité de base du stock (g, mL, pièce…). Les emballages peuvent être saisis dans cette unité ou en kg/L.</p>
             </div>
 
             <div>
@@ -82,7 +75,7 @@
         <section class="bg-white rounded-2xl shadow-sm p-4 sm:p-6 space-y-3">
             <div>
                 <h2 class="text-base sm:text-lg font-bold text-gray-800"><i class="fas fa-cube mr-1 text-indigo-500"></i> Emballages et codes-barres</h2>
-                <p class="{{ $help }} !mt-1">Un code par emballage : scanner un carton compte tout le carton, scanner une bouteille compte une bouteille.</p>
+                <p class="{{ $help }} !mt-1">La contenance de chaque emballage peut être saisie séparément en kg/g ou L/mL. Le stock reste calculé dans l'unité de base.</p>
             </div>
 
             <div id="packaging-rows" class="space-y-3">
@@ -125,7 +118,7 @@
 </div>
 
 <template id="packaging-row-template">
-    @include('parameters.products._packaging-row', ['row' => ['packaging_id' => null, 'quantity' => null, 'barcode' => null, 'note' => null]])
+    @include('parameters.products._packaging-row', ['row' => ['packaging_id' => null, 'quantity' => null, 'unit' => $defaultPackagingUnit, 'barcode' => null, 'note' => null]])
 </template>
 
 <script>
@@ -135,11 +128,18 @@
         const m = (unitSel.options[unitSel.selectedIndex]?.text || '').match(/\(([^)]+)\)\s*$/);
         return m ? m[1].trim() : '';
     };
-    // Unité du seuil (kg pour g, L pour mL) et de la contenance des emballages (unité de stock)
+    // Unité du seuil (kg pour g, L pour mL) et options d'unité de contenance par emballage.
     function showUnits() {
         const sym = unitSymbol();
-        document.getElementById('min_stock_unit').textContent = ({ g: 'kg', ml: 'L' })[sym.toLowerCase()] || sym;
-        document.querySelectorAll('.pkg-unit').forEach(s => s.textContent = sym || 'unités');
+        const low = sym.toLowerCase();
+        document.getElementById('min_stock_unit').textContent = ({ g: 'kg', ml: 'L' })[low] || sym;
+        const options = low === 'g' ? ['kg', 'g'] : low === 'ml' ? ['l', 'ml'] : [low];
+        document.querySelectorAll('.pkg-unit-select').forEach(select => {
+            const selected = select.value;
+            select.innerHTML = '';
+            options.forEach(unit => select.add(new Option(unit === 'l' ? 'L' : unit, unit)));
+            select.value = options.includes(selected) ? selected : options[0];
+        });
         refreshContains();
     }
     unitSel.addEventListener('change', showUnits);
@@ -150,7 +150,11 @@
     // ── « Contient 12 × Paquet 400 g » : calcule la contenance d'un emballage à partir d'un autre ──
     let uidSeq = 0;
     const uid = r => r.dataset.uid || (r.dataset.uid = 'r' + (++uidSeq));
-    const qtyOf = r => parseFloat(r.querySelector('input[name="packaging_quantity[]"]').value) || 0;
+    const unitFactor = r => {
+        const base = unitSymbol().toLowerCase(), input = r.querySelector('.pkg-unit-select').value;
+        return (base === 'g' && input === 'kg') || (base === 'ml' && input === 'l') ? 1000 : 1;
+    };
+    const qtyOf = r => (parseFloat(r.querySelector('input[name="packaging_quantity[]"]').value) || 0) * unitFactor(r);
     const pkgName = r => { const s = r.querySelector('select[name="packaging_id[]"]'); return s.value ? (s.selectedOptions[0]?.text || '').trim() : ''; };
     const fmt = n => (Math.round(n * 1000) / 1000).toLocaleString('fr-FR', { maximumFractionDigits: 3 });
     // 4800 g → « 4,8 kg », 750 mL → « 750 mL », 12 pièces → « 12 pièce »
@@ -162,7 +166,7 @@
     }
     const allRows = () => [...rows.querySelectorAll('.packaging-row')];
     const byUid = id => allRows().find(r => r.dataset.uid === id);
-    const setQty = (r, q) => { r.querySelector('input[name="packaging_quantity[]"]').value = Math.round(q * 100) / 100; };
+    const setQty = (r, q) => { r.querySelector('input[name="packaging_quantity[]"]').value = Math.round(q / unitFactor(r) * 100) / 100; };
 
     // Remplit la liste « emballage contenu » avec les autres emballages déjà saisis
     function fillInnerOptions() {
@@ -234,14 +238,21 @@
         });
     }
     // Contenance tapée à la main : on garde « Contient » seulement si le calcul tombe juste
-    rows.addEventListener('input', e => {
-        if (!e.target.matches('input[name="packaging_quantity[]"]')) return;
-        const r = e.target.closest('.packaging-row');
+    function syncContainsCount(r) {
         const inner = byUid(r.querySelector('.pkg-inner').value);
         if (!inner || qtyOf(inner) <= 0) return;
         const ratio = qtyOf(r) / qtyOf(inner);
         r.querySelector('.pkg-count').value = Math.abs(ratio - Math.round(ratio)) < 1e-6 && ratio >= 1 ? Math.round(ratio) : '';
+    }
+    rows.addEventListener('input', e => {
+        if (!e.target.matches('input[name="packaging_quantity[]"]')) return;
+        syncContainsCount(e.target.closest('.packaging-row'));
     }, true);
+    rows.addEventListener('change', e => {
+        if (!e.target.matches('.pkg-unit-select')) return;
+        syncContainsCount(e.target.closest('.packaging-row'));
+        refreshContains();
+    });
     if (window.jQuery) jQuery(rows).on('change', 'select', () => renumber());
 
     function renumber() {
@@ -278,7 +289,7 @@
 
     // Douchettes : « Entrée » après le code ne doit pas envoyer le formulaire
     document.addEventListener('keydown', e => {
-        if (e.key === 'Enter' && e.target.matches('input[name="barcode"], input[name="packaging_barcode[]"]')) e.preventDefault();
+        if (e.key === 'Enter' && e.target.matches('input[name="packaging_barcode[]"]')) e.preventDefault();
     });
 
     const consumable = document.getElementById('is_consumable'), price = document.getElementById('sale_price');
@@ -291,4 +302,4 @@
 </script>
 
 {{-- Caméra pour les codes-barres (les boutons « Scanner » sont déjà dans le formulaire) --}}
-@include('partials.barcode-camera')
+@include('partials.barcode-camera', ['selector' => 'input[name="packaging_barcode[]"]'])

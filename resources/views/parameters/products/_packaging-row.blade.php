@@ -1,4 +1,13 @@
-{{-- Un emballage du produit : type, contenance (saisie ou « Contient N × autre emballage »), remarque, code-barres (+ caméra). Variables : $row, $packagings. --}}
+{{-- Un emballage du produit : type, contenance et unité, remarque, code-barres (+ caméra). Variables : $row, $packagings. --}}
+@php
+    $rowUnit = $row['unit'] ?? ($oldIds !== null ? strtolower($baseSymbol) : $defaultPackagingUnit);
+    $quantity = $row['quantity'];
+    $base = strtolower($baseSymbol);
+    if ($oldIds === null && $quantity !== null && $quantity !== ''
+        && (($base === 'g' && $rowUnit === 'kg') || ($base === 'ml' && $rowUnit === 'l'))) {
+        $quantity = (float) $quantity / 1000;
+    }
+@endphp
 <div class="packaging-row rounded-xl border border-gray-200 bg-gray-50 p-3 sm:p-4 space-y-3">
     <div class="flex items-center justify-between gap-2">
         <p class="text-sm font-bold text-gray-700">Emballage <span class="pkg-num"></span></p>
@@ -20,9 +29,13 @@
         <div>
             <label class="block text-xs font-semibold text-gray-600 mb-1">Contenance d'un emballage</label>
             <div class="flex items-center border border-gray-300 rounded-xl bg-white overflow-hidden focus-within:ring-2 focus-within:ring-indigo-500">
-                <input type="number" step="0.01" min="0.01" name="packaging_quantity[]" inputmode="decimal" placeholder="Ex : 12000"
-                       value="{{ $row['quantity'] }}" class="w-full min-w-0 px-3 py-3 text-base focus:outline-none">
-                <span class="pkg-unit px-3 self-stretch flex items-center bg-gray-100 text-sm font-semibold text-gray-600"></span>
+                <input type="number" step="0.01" min="0.01" name="packaging_quantity[]" inputmode="decimal" placeholder="Ex : 0,4"
+                       value="{{ $quantity }}" class="w-full min-w-0 px-3 py-3 text-base focus:outline-none">
+                <select name="packaging_unit[]" class="pkg-unit-select h-full self-stretch bg-gray-100 px-3 text-sm font-semibold text-gray-700 focus:outline-none">
+                    @foreach($packagingUnits as $unit)
+                        <option value="{{ $unit }}" @selected($rowUnit === $unit)>{{ $unit === 'l' ? 'L' : $unit }}</option>
+                    @endforeach
+                </select>
             </div>
             <p class="pkg-total text-xs font-semibold text-indigo-700 mt-1"></p>
         </div>
