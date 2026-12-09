@@ -21,7 +21,7 @@
         <summary class="cursor-pointer font-semibold text-slate-700"><i class="fa-solid fa-circle-info text-emerald-600 mr-1"></i>Comment ça marche ?</summary>
         <ol class="list-decimal ml-5 mt-2 space-y-1 leading-relaxed">
             <li><strong>Scannez</strong> le code-barres du produit ou de son emballage (carton, sac…), ou cherchez-le par son nom.</li>
-            <li>Indiquez <strong>combien il y en a</strong>, puis <strong>Ajouter</strong>. Pour 3 sacs + 10 kg en vrac, ajoutez les deux : ils s'additionnent.</li>
+            <li>Indiquez <strong>combien de cartons et combien de contenants</strong> (bocaux, bouteilles…) vous avez comptés : le total se calcule tout seul. Puis <strong>Ajouter à l'inventaire</strong>.</li>
             <li><strong>Enregistrer</strong> : la quantité saisie <strong>devient</strong> le stock du produit dans le magasin.</li>
         </ol>
     </details>
@@ -63,36 +63,37 @@
             <label for="prod" class="block text-sm font-bold text-slate-700 mb-1.5"><i class="fa-solid fa-magnifying-glass text-emerald-600 mr-1"></i>Ou chercher par nom</label>
             <select id="prod" style="width:100%">
                 <option value="">— Rechercher un produit —</option>
-                @foreach($catalog as $p)<option value="{{ $p['id'] }}">{{ $p['name'] }}{{ $p['ref'] ? ' · ' . $p['ref'] : '' }}</option>@endforeach
+                @foreach($catalog as $p)<option value="{{ $p['id'] }}">{{ $p['name'] }}{{ $p['brand'] ? ' (' . $p['brand'] . ')' : '' }}{{ $p['ref'] ? ' · ' . $p['ref'] : '' }}</option>@endforeach
             </select>
         </div>
 
         <div id="picked" class="hidden space-y-4">
-            <div class="rounded-xl bg-emerald-50 border border-emerald-100 px-4 py-3">
-                <p id="pickedName" class="text-lg font-bold text-slate-800 leading-tight"></p>
-                <p id="cur" class="text-sm text-slate-600 mt-0.5"></p>
-            </div>
-
-            <div>
-                <p class="text-sm font-bold text-slate-700 mb-1.5">Compté en</p>
-                <div id="packs" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
-            </div>
-
-            <div>
-                <label for="qty" class="block text-sm font-bold text-slate-700 mb-1.5">Combien ?</label>
-                <div class="flex items-stretch gap-2">
-                    <button type="button" data-step="-1" class="qty-step w-14 shrink-0 rounded-xl bg-slate-100 active:bg-slate-200 text-2xl font-bold text-slate-700" aria-label="Moins">−</button>
-                    <input type="number" id="qty" inputmode="decimal" min="0" step="any" placeholder="0"
-                           class="flex-1 min-w-0 text-center font-bold border border-slate-300 rounded-xl px-3 py-3 focus:outline-none focus:ring-2 focus:ring-emerald-400" style="font-size:24px">
-                    <button type="button" data-step="1" class="qty-step w-14 shrink-0 rounded-xl bg-slate-100 active:bg-slate-200 text-2xl font-bold text-slate-700" aria-label="Plus">+</button>
+            {{-- Fiche du produit : unité de stock et conditionnements --}}
+            <div class="rounded-xl bg-emerald-50 border border-emerald-100 p-4 flex items-center gap-4">
+                <div class="w-14 h-14 shrink-0 rounded-xl bg-white shadow-sm flex items-center justify-center text-2xl text-emerald-700"><i class="fa-solid fa-jar"></i></div>
+                <div class="min-w-0">
+                    <p id="pickedName" class="text-lg sm:text-xl font-bold text-slate-900 leading-tight"></p>
+                    <p id="pickedUnit" class="text-sm text-slate-700 mt-1"></p>
+                    <p id="pickedSummary" class="text-sm text-slate-700"></p>
+                    <p id="cur" class="text-sm text-slate-500 mt-0.5"></p>
                 </div>
-                <p id="eq" class="text-sm text-emerald-700 font-semibold mt-1.5 text-center min-h-[1.25rem]"></p>
+            </div>
+
+            {{-- Saisie du stock compté : une ligne par conditionnement --}}
+            <div>
+                <h3 class="text-base font-bold text-slate-900 mb-2"><i class="fa-solid fa-cubes text-indigo-600 mr-1"></i>Saisie du stock compté</h3>
+                <div id="packs" class="space-y-2"></div>
+            </div>
+
+            <div class="rounded-xl bg-indigo-50 border border-indigo-100 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                <p class="font-bold text-slate-900 text-base"><i class="fa-solid fa-calculator text-indigo-600 mr-2 text-lg"></i>Total inventorié</p>
+                <p id="total" class="text-xl sm:text-2xl font-extrabold text-emerald-700">—</p>
             </div>
 
             <div class="flex gap-2">
-                <button type="button" id="clearBtn" class="px-4 py-3.5 rounded-xl bg-slate-100 text-slate-600 font-semibold">Annuler</button>
+                <button type="button" id="clearBtn" class="px-5 py-3.5 rounded-xl bg-slate-100 border border-slate-200 text-slate-600 font-semibold">Annuler</button>
                 <button type="button" id="addBtn" disabled class="flex-1 py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white text-base font-bold">
-                    <i class="fa-solid fa-plus mr-1"></i> Ajouter à la liste
+                    <i class="fa-solid fa-plus mr-1"></i> Ajouter à l'inventaire
                 </button>
             </div>
         </div>
@@ -156,7 +157,22 @@
     const norm = c => String(c || '').replace(/\s+/g, '');
     const num = v => parseFloat(String(v).replace(',', '.')) || 0;
     const $id = id => document.getElementById(id);
-    const prod = $id('prod'), qty = $id('qty'), scan = $id('scanCode');
+    const prod = $id('prod'), scan = $id('scanCode');
+    const fr2 = n => n.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    // Poids / volume lisible : 24000 g → « 24,00 kg », 400 g → « 400 g »
+    const weight = (q, u) => { const d = disp(u); return (d[1] > 1 && Math.abs(q) >= d[1]) ? fr2(q / d[1]) + ' ' + d[0] : nf.format(q) + ' ' + (u || ''); };
+    // Pluriel simple : bocal → bocaux, boîte métallique → boîtes métalliques
+    function plural(name, n) {
+        name = String(name || '').trim().split(/\s+(?:de|d'|\()\s*/)[0].toLowerCase();
+        if (n < 2) return name;
+        const words = name.split(' ');
+        for (let i = 0; i < words.length; i++) {
+            const w = words[i];
+            if (['de', 'en', 'à'].includes(w) || /^[\d(]/.test(w)) break;
+            words[i] = /[sxz]$/.test(w) ? w : /al$/.test(w) ? w.slice(0, -2) + 'aux' : /(eau|eu)$/.test(w) ? w + 'x' : w + 's';
+        }
+        return words.join(' ');
+    }
 
     // Index des codes-barres des emballages : code -> { pid, pack }.
     const CODES = new Map();
@@ -164,46 +180,98 @@
         p.packagings.forEach(pp => { if (pp.barcode) CODES.set(norm(pp.barcode), { pid: String(p.id), pack: String(pp.id) }); });
     });
 
-    // Choix possibles pour un produit : ses emballages ou la quantité en vrac.
+    const innerOf = p => p.packagings.find(pp => pp.level === 'inner') || null;
+
+    // Lignes de comptage d'un produit : carton, contenant unitaire (et autres emballages), puis le vrac.
     function choices(p) {
-        const d = disp(p.unit), list = p.packagings.map(pp => ({ id: String(pp.id), name: pp.name, f: pp.qty, hint: friendly(pp.qty, p.unit) }));
-        list.push({ id: 'v', name: 'En vrac', f: d[1], hint: 'en ' + d[0], bulk: true });
+        const d = disp(p.unit), inner = innerOf(p);
+        const list = p.packagings.map(pp => {
+            const isOuter = pp.level === 'outer' || (inner && pp.id !== inner.id && pp.qty > inner.qty);
+            const n = inner && isOuter ? pp.qty / inner.qty : 0;
+            return {
+                id: String(pp.id), name: pp.name, f: pp.qty, level: pp.level,
+                icon: isOuter ? 'fa-box' : 'fa-jar',
+                hint: n ? nf.format(n) + ' ' + plural(inner.name, n) + ' × ' + friendly(inner.qty, p.unit) : friendly(pp.qty, p.unit),
+            };
+        });
+        list.push({ id: 'v', name: 'En vrac', f: d[1], hint: 'en ' + d[0], bulk: true, icon: 'fa-scale-balanced' });
         return list;
     }
 
     let cur = null;          // produit choisi
-    let packId = null;       // choix d'emballage
+    let counts = new Map();  // ligne (emballage) -> nombre compté
     let lines = new Map();   // "pid|pack" -> { pid, pack, name, f, n, bulk }
 
     const current = pid => CURRENT[pid] || 0;
-    const choice = () => cur ? choices(cur).find(c => c.id === packId) : null;
 
-    function pick(pid, pack) {
-        cur = CATALOG.get(String(pid)) || null;
+    // « 60 bocaux » (si le produit a un contenant unitaire) + poids
+    function equals(p, base, bulk) {
+        const inner = innerOf(p);
+        if (inner && !bulk) {
+            const k = Math.round(base / inner.qty * 1000) / 1000;
+            return { main: nf.format(k) + ' ' + plural(inner.name, k || 2), sub: weight(base, p.unit) };
+        }
+        return { main: weight(base, p.unit), sub: '' };
+    }
+
+    function pick(pid, keepCounts) {
+        const next = CATALOG.get(String(pid)) || null;
+        if (!keepCounts || !cur || !next || cur.id !== next.id) counts = new Map();
+        cur = next;
         $id('picked').classList.toggle('hidden', !cur);
-        if (!cur) { packId = null; return refresh(); }
+        if (!cur) return refresh();
         if (prod.value !== String(cur.id)) jQuery(prod).val(String(cur.id)).trigger('change.select2');
-        const list = choices(cur);
-        packId = pack && list.some(c => c.id === pack) ? pack : list[0].id;
-        $id('pickedName').textContent = cur.name;
+        $id('pickedName').textContent = cur.name + (cur.brand ? ' (' + cur.brand + ')' : '');
+        $id('pickedUnit').innerHTML = 'Unité de stock : <strong>' + esc((cur.unit_name || cur.unit) + (cur.unit_name ? ' (' + cur.unit + ')' : '')) + '</strong>';
+        $id('pickedSummary').innerHTML = cur.summary ? 'Conditionnements : <strong>' + esc(cur.summary) + '</strong>' : 'Aucun conditionnement : comptez en vrac.';
         $id('cur').innerHTML = 'Stock actuel : <strong>' + esc(friendly(current(cur.id), cur.unit)) + '</strong>';
-        $id('packs').innerHTML = list.map(c =>
-            '<button type="button" data-pack="' + c.id + '" class="pack-btn text-left px-4 py-3 rounded-xl border-2 transition">' +
-            '<span class="block font-bold text-slate-800">' + esc(c.name) + '</span>' +
-            '<span class="block text-sm text-slate-500">' + esc(c.hint) + '</span></button>').join('');
+        $id('packs').innerHTML = choices(cur).map(c =>
+            '<div class="pack-row rounded-xl border border-slate-200 p-3 flex flex-wrap items-center gap-3" data-pack="' + c.id + '">' +
+              '<div class="flex items-center gap-3 flex-1 min-w-[12rem]">' +
+                '<span class="w-12 h-12 shrink-0 rounded-xl flex items-center justify-center text-2xl ' + (c.icon === 'fa-box' ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-600') + '"><i class="fa-solid ' + c.icon + '"></i></span>' +
+                '<div class="min-w-0"><p class="font-bold text-slate-900 text-base leading-tight">' + esc(c.name) + '</p>' +
+                '<p class="text-sm text-slate-500">(' + esc(c.hint) + ')</p></div>' +
+              '</div>' +
+              '<div class="flex items-center gap-2 ml-auto">' +
+                '<button type="button" data-d="-1" class="w-11 h-11 rounded-xl bg-slate-100 active:bg-slate-200 text-2xl font-bold text-slate-700" aria-label="Moins">−</button>' +
+                '<input type="number" inputmode="decimal" min="0" step="any" placeholder="0" class="pack-n w-20 sm:w-24 text-center font-bold text-xl border border-slate-300 rounded-xl py-2 focus:outline-none focus:ring-2 focus:ring-emerald-400">' +
+                '<button type="button" data-d="1" class="w-11 h-11 rounded-xl bg-slate-100 active:bg-slate-200 text-2xl font-bold text-slate-700" aria-label="Plus">+</button>' +
+                '<span class="text-xl font-bold text-slate-400 px-1">=</span>' +
+                '<div class="pack-eq w-28 sm:w-32 rounded-xl px-2 py-1.5 text-center"></div>' +
+              '</div>' +
+            '</div>').join('');
+        $id('packs').querySelectorAll('.pack-row').forEach(r => { const n = counts.get(r.dataset.pack); if (n) r.querySelector('.pack-n').value = n; });
         refresh();
     }
 
     function refresh() {
-        document.querySelectorAll('.pack-btn').forEach(b => {
-            const on = b.dataset.pack === packId;
-            b.classList.toggle('border-emerald-500', on); b.classList.toggle('bg-emerald-50', on);
-            b.classList.toggle('border-slate-200', !on); b.classList.toggle('bg-white', !on);
+        if (!cur) { $id('addBtn').disabled = true; return; }
+        const list = choices(cur);
+        let base = 0, bulkBase = 0;
+        $id('packs').querySelectorAll('.pack-row').forEach(r => {
+            const c = list.find(x => x.id === r.dataset.pack), n = counts.get(c.id) || 0, b = n * c.f;
+            base += b; if (c.bulk) bulkBase += b;
+            const eq = equals(cur, b, c.bulk);
+            r.classList.toggle('bg-emerald-50', n > 0); r.classList.toggle('border-emerald-300', n > 0);
+            const box = r.querySelector('.pack-eq');
+            box.className = 'pack-eq w-28 sm:w-32 rounded-xl px-2 py-1.5 text-center ' + (n > 0 ? 'bg-emerald-100' : 'bg-slate-50');
+            box.innerHTML = '<p class="font-bold leading-tight ' + (n > 0 ? 'text-emerald-800' : 'text-slate-400') + '">' + esc(eq.main) + '</p>' +
+                (eq.sub ? '<p class="text-xs ' + (n > 0 ? 'text-emerald-700' : 'text-slate-400') + '">' + esc(eq.sub) + '</p>' : '');
         });
-        const c = choice(), n = num(qty.value);
-        const base = c ? Math.round(n * c.f * 100) / 100 : 0;
-        $id('eq').textContent = c && base > 0 && !c.bulk && c.f !== 1 ? '= ' + friendly(base, cur.unit) : '';
-        $id('addBtn').disabled = !(c && base > 0);
+        base = Math.round(base * 100) / 100;
+        const inner = innerOf(cur);
+        $id('total').textContent = base <= 0 ? '—'
+            : inner && bulkBase === 0 ? equals(cur, base, false).main + ' = ' + weight(base, cur.unit)
+            : weight(base, cur.unit);
+        $id('addBtn').disabled = base <= 0;
+    }
+
+    function setCount(pack, n) {
+        n = Math.max(0, Math.round(n * 1000) / 1000);
+        if (n > 0) counts.set(pack, n); else counts.delete(pack);
+        const input = $id('packs').querySelector('.pack-row[data-pack="' + pack + '"] .pack-n');
+        if (input && num(input.value) !== n) input.value = n || '';
+        refresh();
     }
 
     function message(text, kind) {
@@ -239,12 +307,10 @@
             message('<i class="fa-solid fa-circle-check mr-1"></i><strong>' + esc(p.name) + '</strong> · ' + esc(c.name) + ' : <strong>' + nf.format(l.n) + '</strong> compté(s)', 'ok');
             return;
         }
-        // Même produit et même emballage que celui en cours : +1
-        const same = cur && String(cur.id) === hit.pid && packId === hit.pack;
-        pick(hit.pid, hit.pack);
-        qty.value = same ? String(Math.round((num(qty.value) + 1) * 1000) / 1000) : 1;
-        refresh();
-        message('<i class="fa-solid fa-circle-check mr-1"></i>Trouvé : <strong>' + esc(p.name) + '</strong> · ' + esc(c.name) + '. Indiquez combien, puis Ajouter.', 'ok');
+        // Chaque scan ajoute 1 sur la ligne de l'emballage scanné (carton ou bocal)
+        pick(hit.pid, true);
+        setCount(hit.pack, (counts.get(hit.pack) || 0) + 1);
+        message('<i class="fa-solid fa-circle-check mr-1"></i><strong>' + esc(p.name) + '</strong> · ' + esc(c.name) + ' +1. Corrigez les nombres si besoin, puis « Ajouter à l\'inventaire ».', 'ok');
         $id('picked').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
     scan.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); onScan(); } });
@@ -253,31 +319,36 @@
     // ── Choix manuel ─────────────────────────────────────────────────────
     jQuery(prod).on('change', function () {
         if (cur && String(cur.id) === this.value) return;
-        qty.value = '';
         pick(this.value);
-        if (cur) setTimeout(() => qty.focus(), 50);
+        if (cur) setTimeout(() => $id('packs').querySelector('.pack-n')?.focus(), 50);
     });
     $id('packs').addEventListener('click', e => {
-        const b = e.target.closest('.pack-btn');
-        if (b) { packId = b.dataset.pack; refresh(); }
+        const b = e.target.closest('button[data-d]');
+        if (!b) return;
+        const pack = b.closest('.pack-row').dataset.pack;
+        setCount(pack, (counts.get(pack) || 0) + (+b.dataset.d));
     });
-    document.querySelectorAll('.qty-step').forEach(b => b.addEventListener('click', () => {
-        qty.value = Math.max(0, num(qty.value) + (+b.dataset.step));
+    $id('packs').addEventListener('input', e => {
+        const i = e.target.closest('.pack-n');
+        if (!i) return;
+        const n = Math.max(0, num(i.value));
+        if (n > 0) counts.set(i.closest('.pack-row').dataset.pack, n); else counts.delete(i.closest('.pack-row').dataset.pack);
         refresh();
-    }));
-    qty.addEventListener('input', refresh);
-    qty.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); if (!$id('addBtn').disabled) $id('addBtn').click(); } });
+    });
+    $id('packs').addEventListener('keydown', e => {
+        if (e.key === 'Enter' && e.target.closest('.pack-n')) { e.preventDefault(); if (!$id('addBtn').disabled) $id('addBtn').click(); }
+    });
 
     function reset() {
-        qty.value = ''; cur = null; packId = null;
+        cur = null; counts = new Map();
         jQuery(prod).val('').trigger('change.select2');
         $id('picked').classList.add('hidden');
     }
     $id('clearBtn').addEventListener('click', reset);
     $id('addBtn').addEventListener('click', () => {
-        if (!cur || !choice()) return;
-        addLine(cur.id, packId, num(qty.value));
-        message('<i class="fa-solid fa-circle-check mr-1"></i><strong>' + esc(cur.name) + '</strong> ajouté à la liste. Scannez le produit suivant.', 'ok');
+        if (!cur || !counts.size) return;
+        counts.forEach((n, pack) => addLine(cur.id, pack, n));
+        message('<i class="fa-solid fa-circle-check mr-1"></i><strong>' + esc(cur.name) + '</strong> ajouté à l\'inventaire. Scannez le produit suivant.', 'ok');
         reset();
         if (window.matchMedia('(min-width: 768px)').matches) scan.focus();
         else $id('scanMsg').scrollIntoView({ behavior: 'smooth', block: 'center' });

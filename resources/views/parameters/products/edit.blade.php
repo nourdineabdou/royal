@@ -7,7 +7,7 @@
     'product'     => $product,
     'action'      => route('purchases.products.update', $product),
     'method'      => 'PUT',
-    'title'       => 'Modifier : ' . $product->name,
+    'title'       => 'Modifier : ' . $product->display_name,
     'submitLabel' => 'Enregistrer',
 ])
 @endsection

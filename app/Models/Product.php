@@ -8,6 +8,7 @@ class Product extends Model
 {
     protected $fillable = [
         'name',
+        'brand',
         'reference',
         'barcode',
         'min_stock',
@@ -135,6 +136,63 @@ class Product extends Model
 
         // Arrondi vers le bas pour ne jamais dépasser le restant de la demande
         return ['packaging_id' => $pick->packaging_id, 'quantity' => floor($base / (float) $pick->quantity * 100) / 100];
+    }
+
+    /** Nom affiché avec la marque : « Olives noires entières (Cartier) ». */
+    public function getDisplayNameAttribute(): string
+    {
+        return $this->brand ? $this->name . ' (' . $this->brand . ')' : $this->name;
+    }
+
+    /**
+     * Les deux niveaux d'emballage du produit : extérieur (carton…) et unitaire (bocal…).
+     * Fiches créées avant cette distinction : le plus grand est l'extérieur ; s'il n'y en a
+     * qu'un, c'est un extérieur quand son nom commence par Carton, Caisse, Sac, Pack ou Fardeau.
+     *
+     * @return array{outer: ?ProductPackaging, inner: ?ProductPackaging}
+     */
+    public function packagingLevels(): array
+    {
+        $list = $this->productPackagings->filter(fn ($pp) => (float) $pp->quantity > 0)
+            ->sortByDesc(fn ($pp) => (float) $pp->quantity)->values();
+
+        $outer = $list->firstWhere('level', 'outer');
+        $inner = $list->firstWhere('level', 'inner');
+        $rest = $list->filter(fn ($pp) => !in_array($pp->level, ['outer', 'inner'], true))->values();
+
+        if (!$outer && !$inner && $rest->count() === 1) {
+            $only = $rest->first();
+            $looksOuter = preg_match('/^(carton|caisse|sac|pack|fardeau)\b/iu', $only->packaging->name ?? '');
+
+            return $looksOuter ? ['outer' => $only, 'inner' => null] : ['outer' => null, 'inner' => $only];
+        }
+        if (!$outer && $rest->isNotEmpty() && (!$inner || (float) $rest->first()->quantity > (float) $inner->quantity)) {
+            $outer = $rest->shift();
+        }
+        if (!$inner && $rest->isNotEmpty()) {
+            $inner = $rest->last();
+        }
+
+        return ['outer' => $outer, 'inner' => $inner];
+    }
+
+    /** « 1 carton = 12 bocaux × 400 g (4,8 kg) », ou null sans emballage. */
+    public function packagingSummary(): ?string
+    {
+        ['outer' => $outer, 'inner' => $inner] = $this->packagingLevels();
+        $u = $this->unit->symbol ?? '';
+
+        if ($outer && $inner) {
+            $n = (float) $outer->quantity / (float) $inner->quantity;
+
+            return '1 ' . Packaging::plural($outer->packaging->name ?? 'carton', 1) . ' = '
+                . \App\Support\Qty::num($n) . ' ' . Packaging::plural($inner->packaging->name ?? 'unité', $n)
+                . ' × ' . \App\Support\Qty::format($inner->quantity, $u)
+                . ' (' . \App\Support\Qty::format($outer->quantity, $u) . ')';
+        }
+        $one = $outer ?? $inner;
+
+        return $one ? '1 ' . Packaging::plural($one->packaging->name ?? 'emballage', 1) . ' = ' . \App\Support\Qty::format($one->quantity, $u) : null;
     }
 
     public function unit()
