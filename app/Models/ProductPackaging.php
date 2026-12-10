@@ -14,7 +14,7 @@ use Illuminate\Support\Collection;
  */
 class ProductPackaging extends Model
 {
-    protected $fillable = ['product_id', 'packaging_id', 'level', 'quantity', 'quantity_unit', 'barcode', 'note'];
+    protected $fillable = ['product_id', 'variant_id', 'packaging_id', 'level', 'quantity', 'quantity_unit', 'barcode', 'note'];
 
     protected $casts = [
         'quantity' => 'decimal:2',
@@ -70,7 +70,7 @@ class ProductPackaging extends Model
     public static function directParent(Collection $levels, self $pp): ?self
     {
         return $levels
-            ->filter(fn (self $o) => $o->id !== $pp->id && static::isMultiple($o, $pp))
+            ->filter(fn (self $o) => $o->id !== $pp->id && $o->variant_id === $pp->variant_id && static::isMultiple($o, $pp))
             ->sortBy(fn (self $o) => (float) $o->quantity)
             ->first();
     }
@@ -78,7 +78,7 @@ class ProductPackaging extends Model
     public static function directChild(Collection $levels, self $pp): ?self
     {
         return $levels
-            ->filter(fn (self $o) => $o->id !== $pp->id && static::isMultiple($pp, $o))
+            ->filter(fn (self $o) => $o->id !== $pp->id && $o->variant_id === $pp->variant_id && static::isMultiple($pp, $o))
             ->sortByDesc(fn (self $o) => (float) $o->quantity)
             ->first();
     }

@@ -6,11 +6,13 @@ use App\Models\Packaging;
 use App\Models\Product;
 use App\Models\ProductCategory;
 use App\Models\ProductPackaging;
+use App\Models\ProductVariant;
 use App\Models\Unit;
 use App\Support\Barcode;
 use App\Support\Qty;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -95,12 +97,10 @@ class ProductController extends Controller
 
     // ─── Formulaire ──────────────────────────────────────────────────────────
 
-    /** Données du formulaire : listes, et les deux niveaux d'emballage tels qu'affichés. */
+    /** Données du formulaire : listes, et chaque variante avec ses deux niveaux d'emballage. */
     private function formData(?Product $product): array
     {
-        $levels = $product ? $product->packagingLevels() : ['outer' => null, 'inner' => null];
-        $outer = $levels['outer'];
-        $inner = $levels['inner'];
+        $product?->loadMissing('unit', 'variants', 'productPackagings.packaging');
         $base = strtolower($product->unit->symbol ?? '');
 
         // Contenance affichée dans l'unité saisie (400 g, 1,5 L…)
@@ -119,26 +119,44 @@ class ProductController extends Controller
 
             return [round((float) $pp->quantity / $factor, 3), $unit];
         };
-        [$innerQty, $innerUnit] = $shown($inner);
-        [$outerQty, $outerUnit] = $shown($outer);
+        // « Carton · Delicia » s'affiche comme le type « Carton »
+        $typeOf = fn (?ProductPackaging $pp) => $pp ? ($pp->packaging->type_id ?? $pp->packaging_id) : null;
 
-        return [
-            'product'         => $product,
-            'units'           => Unit::all(),
-            'categories'      => ProductCategory::orderBy('name')->get(),
-            'outerTypes'      => Packaging::choices('outer', [$outer?->packaging_id]),
-            'innerTypes'      => Packaging::choices('inner', [$inner?->packaging_id]),
-            'pack'            => [
-                'outer_type'     => $outer?->packaging_id,
+        $variants = $product ? $product->variantLevels()->map(function ($l) use ($shown, $typeOf) {
+            [$innerQty, $innerUnit] = $shown($l['inner']);
+            [$outerQty, $outerUnit] = $shown($l['outer']);
+            $outer = $l['outer'];
+            $inner = $l['inner'];
+
+            return [
+                'id'             => $l['variant']?->id,
+                'brand'          => $l['variant']?->brand,
+                'image_url'      => $l['variant']?->image_url,
+                'outer_pp'       => $outer?->id,
+                'outer_type'     => $typeOf($outer),
                 'outer_count'    => $outer && $inner ? round((float) $outer->quantity / (float) $inner->quantity, 3) : null,
                 'outer_quantity' => $outer && !$inner ? $outerQty : null,
                 'outer_unit'     => $outerUnit,
                 'outer_barcode'  => $outer?->barcode,
-                'inner_type'     => $inner?->packaging_id,
+                'inner_pp'       => $inner?->id,
+                'inner_type'     => $typeOf($inner),
                 'inner_quantity' => $innerQty,
                 'inner_unit'     => $innerUnit,
                 'inner_barcode'  => $inner?->barcode,
-            ],
+            ];
+        })->values()->all() : [];
+
+        if (!$variants) {
+            $variants = [['id' => null, 'brand' => null, 'image_url' => null]];
+        }
+
+        return [
+            'product'    => $product,
+            'units'      => Unit::all(),
+            'categories' => ProductCategory::orderBy('name')->get(),
+            'outerTypes' => Packaging::choices('outer', array_column($variants, 'outer_type')),
+            'innerTypes' => Packaging::choices('inner', array_column($variants, 'inner_type')),
+            'variants'   => $variants,
         ];
     }
 
@@ -153,63 +171,106 @@ class ProductController extends Controller
         }];
 
         $data = $request->validate([
-            'name'                => ['required', 'string', 'max:255', Rule::unique('products', 'name')->ignore($product?->id)],
-            'brand'               => 'nullable|string|max:100',
-            'product_category_id' => 'required|exists:product_categories,id',
-            'unit_id'             => 'required|exists:units,id',
-            'is_consumable'       => 'boolean',
-            'sale_price'          => 'nullable|numeric|min:0',
-            'min_stock_display'   => 'nullable|numeric|min:0|max:99999999',
+            'name'                         => ['required', 'string', 'max:255', Rule::unique('products', 'name')->ignore($product?->id)],
+            'product_category_id'          => 'required|exists:product_categories,id',
+            'unit_id'                      => 'required|exists:units,id',
+            'is_consumable'                => 'boolean',
+            'sale_price'                   => 'nullable|numeric|min:0',
+            'min_stock_display'            => 'nullable|numeric|min:0|max:99999999',
 
-            'inner_type'          => $typeRule,
-            'inner_other'         => 'nullable|required_if:inner_type,' . self::OTHER . '|string|max:100',
-            'inner_quantity'      => 'nullable|required_with:inner_type|numeric|min:0.001',
-            'inner_unit'          => ['nullable', 'required_with:inner_type', Rule::in($units)],
-            'inner_barcode'       => 'nullable|string|max:64',
-
-            'outer_type'          => $typeRule,
-            'outer_other'         => 'nullable|required_if:outer_type,' . self::OTHER . '|string|max:100',
-            'outer_count'         => 'nullable|numeric|min:1',
-            'outer_quantity'      => 'nullable|numeric|min:0.001',
-            'outer_unit'          => ['nullable', Rule::in($units)],
-            'outer_barcode'       => 'nullable|string|max:64',
+            'variants'                     => 'required|array|min:1',
+            'variants.*.id'                => 'nullable|integer',
+            'variants.*.brand'             => 'nullable|string|max:100',
+            'variants.*.image'             => 'nullable|image|max:4096',
+            'variants.*.inner_pp'          => 'nullable|integer',
+            'variants.*.inner_type'        => $typeRule,
+            'variants.*.inner_other'       => 'nullable|string|max:100',
+            'variants.*.inner_quantity'    => 'nullable|numeric|min:0.001',
+            'variants.*.inner_unit'        => ['nullable', Rule::in($units)],
+            'variants.*.inner_barcode'     => 'nullable|string|max:64',
+            'variants.*.outer_pp'          => 'nullable|integer',
+            'variants.*.outer_type'        => $typeRule,
+            'variants.*.outer_other'       => 'nullable|string|max:100',
+            'variants.*.outer_count'       => 'nullable|numeric|min:1',
+            'variants.*.outer_quantity'    => 'nullable|numeric|min:0.001',
+            'variants.*.outer_unit'        => ['nullable', Rule::in($units)],
+            'variants.*.outer_barcode'     => 'nullable|string|max:64',
         ], [
             'product_category_id.required' => 'Choisissez une catégorie.',
-            'inner_other.required_if'      => 'Écrivez le nom du contenant unitaire.',
-            'outer_other.required_if'      => 'Écrivez le nom du conditionnement extérieur.',
-            'inner_quantity.required_with' => 'Indiquez la contenance du contenant unitaire (ex : 400 g).',
-            'outer_count.min'              => 'Le conditionnement extérieur doit contenir au moins 1 contenant.',
+            'variants.*.image.image'       => 'La photo doit être une image.',
+            'variants.*.image.max'         => 'La photo est trop lourde (4 Mo maximum).',
+            'variants.*.outer_count.min'   => 'Le conditionnement extérieur doit contenir au moins 1 contenant.',
         ]);
 
-        $hasInner = !empty($data['inner_type']);
-        $hasOuter = !empty($data['outer_type']);
-
-        // Le carton contient N contenants (si contenant unitaire), sinon une quantité en kg / L / pièces.
-        if ($hasOuter && $hasInner && empty($data['outer_count'])) {
-            throw ValidationException::withMessages(['outer_count' => 'Indiquez combien de contenants il y a dans le conditionnement extérieur (ex : 12).']);
-        }
-        if ($hasOuter && !$hasInner && (empty($data['outer_quantity']) || empty($data['outer_unit']))) {
-            throw ValidationException::withMessages(['outer_quantity' => 'Indiquez la contenance du conditionnement extérieur (ex : 25 kg).']);
-        }
-        if ($hasOuter && $hasInner && $data['outer_type'] !== self::OTHER && $data['outer_type'] === $data['inner_type']) {
-            throw ValidationException::withMessages(['outer_type' => 'Le conditionnement extérieur et le contenant unitaire doivent être différents.']);
-        }
-
-        $codes = array_filter([
-            'outer_barcode' => $hasOuter ? Barcode::normalize($data['outer_barcode'] ?? '') : '',
-            'inner_barcode' => $hasInner ? Barcode::normalize($data['inner_barcode'] ?? '') : '',
-        ]);
-        $this->checkBarcodes($product, $codes);
-
+        // ── Contrôles par variante, avec des messages « Variante 2 : … » ──
+        $variants = array_values($data['variants']);
+        $files = array_values($request->file('variants') ?? []);
+        $many = count($variants) > 1;
+        $errors = [];
+        $brands = [];
+        $codes = [];
         $base = $baseUnit->symbol;
-        $innerBase = $hasInner ? Qty::toBase($data['inner_quantity'], $data['inner_unit'], $base) : null;
-        $outerBase = $hasOuter
-            ? ($hasInner ? round((float) $data['outer_count'] * $innerBase, 2) : Qty::toBase($data['outer_quantity'], $data['outer_unit'], $base))
-            : null;
+        $rows = [];
+
+        foreach ($variants as $i => $v) {
+            $label = $many ? 'Variante ' . ($i + 1) . ' : ' : '';
+            $key = "variants.$i";
+            $brand = trim((string) ($v['brand'] ?? ''));
+            $hasInner = !empty($v['inner_type']);
+            $hasOuter = !empty($v['outer_type']);
+
+            if ($many && $brand === '') {
+                $errors["$key.brand"] = $label . 'indiquez la marque.';
+            } elseif ($brand !== '' && isset($brands[mb_strtolower($brand)])) {
+                $errors["$key.brand"] = $label . "la marque « {$brand} » est déjà utilisée par une autre variante.";
+            }
+            $brands[mb_strtolower($brand)] = true;
+
+            foreach (['inner', 'outer'] as $lvl) {
+                if (($v[$lvl . '_type'] ?? null) === self::OTHER && trim((string) ($v[$lvl . '_other'] ?? '')) === '') {
+                    $errors["$key.{$lvl}_other"] = $label . ($lvl === 'outer' ? 'écrivez le nom du conditionnement extérieur.' : 'écrivez le nom du contenant unitaire.');
+                }
+            }
+            if ($hasInner && (empty($v['inner_quantity']) || empty($v['inner_unit']))) {
+                $errors["$key.inner_quantity"] = $label . 'indiquez la contenance du contenant unitaire (ex : 400 g).';
+            }
+            if ($hasOuter && $hasInner && empty($v['outer_count'])) {
+                $errors["$key.outer_count"] = $label . 'indiquez combien de contenants il y a dans le conditionnement extérieur (ex : 12).';
+            }
+            if ($hasOuter && !$hasInner && (empty($v['outer_quantity']) || empty($v['outer_unit']))) {
+                $errors["$key.outer_quantity"] = $label . 'indiquez la contenance du conditionnement extérieur (ex : 25 kg).';
+            }
+            if ($hasOuter && $hasInner && $v['outer_type'] !== self::OTHER && $v['outer_type'] === $v['inner_type']) {
+                $errors["$key.outer_type"] = $label . 'le conditionnement extérieur et le contenant unitaire doivent être différents.';
+            }
+            foreach (['outer' => $hasOuter, 'inner' => $hasInner] as $lvl => $on) {
+                $code = $on ? Barcode::normalize($v[$lvl . '_barcode'] ?? '') : '';
+                if ($code !== '') {
+                    $codes["$key.{$lvl}_barcode"] = $code;
+                }
+            }
+
+            if (isset($errors["$key.inner_quantity"]) || isset($errors["$key.outer_count"]) || isset($errors["$key.outer_quantity"])) {
+                continue;
+            }
+            $innerBase = $hasInner ? Qty::toBase($v['inner_quantity'], $v['inner_unit'], $base) : null;
+            $rows[$i] = [
+                'brand' => $brand,
+                'inner' => $hasInner ? ['type' => $v['inner_type'], 'other' => $v['inner_other'] ?? null, 'pp' => $v['inner_pp'] ?? null,
+                    'quantity' => $innerBase, 'unit' => strtolower($v['inner_unit']), 'barcode' => $codes["$key.inner_barcode"] ?? null] : null,
+                'outer' => $hasOuter ? ['type' => $v['outer_type'], 'other' => $v['outer_other'] ?? null, 'pp' => $v['outer_pp'] ?? null,
+                    'quantity' => $hasInner ? round((float) $v['outer_count'] * $innerBase, 2) : Qty::toBase($v['outer_quantity'], $v['outer_unit'], $base),
+                    'unit' => strtolower($hasInner ? $v['inner_unit'] : $v['outer_unit']), 'barcode' => $codes["$key.outer_barcode"] ?? null] : null,
+            ];
+        }
+        if ($errors) {
+            throw ValidationException::withMessages($errors);
+        }
+        $this->checkBarcodes($product, $codes);
 
         $fields = [
             'name'                => $data['name'],
-            'brand'               => trim((string) ($data['brand'] ?? '')) ?: null,
+            'brand'               => $many ? null : ($rows[0]['brand'] ?: null),
             'product_category_id' => $data['product_category_id'],
             'unit_id'             => $data['unit_id'],
             'is_bulk'             => $product?->is_bulk ?? false,
@@ -218,36 +279,109 @@ class ProductController extends Controller
             'min_stock'           => $this->minStockFromDisplay($data['min_stock_display'] ?? null, (int) $data['unit_id']),
         ];
 
-        return DB::transaction(function () use ($product, $fields, $data, $hasInner, $hasOuter, $innerBase, $outerBase, $codes) {
+        return DB::transaction(function () use ($product, $fields, $variants, $files, $rows) {
             $product ??= new Product();
             $product->fill($fields)->save();
-
-            $rows = [];
-            if ($hasOuter) {
-                $rows['outer'] = [
-                    'packaging' => $this->resolveType($data['outer_type'], $data['outer_other'] ?? null, 'outer'),
-                    'quantity'  => $outerBase,
-                    'unit'      => $hasInner ? strtolower($data['inner_unit']) : strtolower($data['outer_unit']),
-                    'barcode'   => $codes['outer_barcode'] ?? null,
-                ];
-            }
-            if ($hasInner) {
-                $rows['inner'] = [
-                    'packaging' => $this->resolveType($data['inner_type'], $data['inner_other'] ?? null, 'inner'),
-                    'quantity'  => $innerBase,
-                    'unit'      => strtolower($data['inner_unit']),
-                    'barcode'   => $codes['inner_barcode'] ?? null,
-                ];
-            }
-            if (isset($rows['outer'], $rows['inner']) && $rows['outer']['packaging']->id === $rows['inner']['packaging']->id) {
-                throw ValidationException::withMessages(['outer_type' => 'Le conditionnement extérieur et le contenant unitaire doivent être différents.']);
-            }
-
-            $this->syncPackagings($product, $rows);
-            $product->update(['packaging_id' => ($rows['outer'] ?? $rows['inner'] ?? null)['packaging']->id ?? null]);
+            $this->syncVariants($product, $variants, $files, $rows);
 
             return $product;
         });
+    }
+
+    /**
+     * Enregistre les variantes et leurs emballages.
+     *
+     * Un emballage est repéré ailleurs (achats, réceptions, transferts) par produit + type :
+     * deux variantes ne peuvent donc pas partager le type « Carton ». La 1re qui le prend garde
+     * « Carton » ; les suivantes reçoivent « Carton · Delicia » (relié au type « Carton »).
+     * Un emballage déjà enregistré garde le sien, pour ne pas casser les commandes en cours.
+     */
+    private function syncVariants(Product $product, array $variants, array $files, array $rows): void
+    {
+        $product->load('variants', 'productPackagings.packaging');
+        $oldPps = $product->productPackagings->keyBy('id');
+
+        // Libère d'abord les codes de ce produit : un code peut passer d'un emballage à l'autre
+        // sans heurter l'index unique.
+        ProductPackaging::where('product_id', $product->id)->update(['barcode' => null]);
+
+        // 1) Les variantes
+        $saved = [];
+        foreach ($variants as $i => $v) {
+            $variant = $product->variants->firstWhere('id', (int) ($v['id'] ?? 0)) ?? new ProductVariant(['product_id' => $product->id]);
+            $variant->fill(['brand' => $rows[$i]['brand'] ?: null, 'position' => $i]);
+            $file = $files[$i]['image'] ?? null;
+            if ($file) {
+                if ($variant->image) {
+                    Storage::disk('public')->delete($variant->image);
+                }
+                $variant->image = $file->store('variants', 'public');
+            }
+            $variant->save();
+            $saved[$i] = $variant;
+        }
+
+        // 2) Les emballages : d'abord ceux qui gardent leur emballage actuel, puis les nouveaux
+        $used = [];   // packaging_id déjà pris dans ce produit
+        $plan = [];   // [variant index, level, row, ?ProductPackaging existant, ?Packaging]
+        foreach ($rows as $i => $r) {
+            foreach (['outer', 'inner'] as $lvl) {
+                if (!$r[$lvl]) {
+                    continue;
+                }
+                $type = $this->resolveType($r[$lvl]['type'], $r[$lvl]['other'], $lvl);
+                $old = $r[$lvl]['pp'] ? $oldPps->get((int) $r[$lvl]['pp']) : null;
+                $keep = $old && ($old->packaging_id === $type->id || $old->packaging?->type_id === $type->id)
+                    && !isset($used[$old->packaging_id]);
+                if ($keep) {
+                    $used[$old->packaging_id] = true;
+                }
+                $plan[] = [$i, $lvl, $r[$lvl], $old, $type, $keep];
+            }
+        }
+
+        $keepIds = [];
+        foreach ($plan as [$i, $lvl, $row, $old, $type, $keep]) {
+            if ($keep) {
+                $packaging = $old->packaging;
+            } elseif (!isset($used[$type->id])) {
+                $packaging = $type;
+            } else {
+                $suffix = $rows[$i]['brand'] ?: 'Variante ' . ($i + 1);
+                $packaging = Packaging::firstOrCreate(['name' => $type->name . ' · ' . $suffix], ['type_id' => $type->id]);
+                if (isset($used[$packaging->id])) {
+                    throw ValidationException::withMessages(["variants.$i.brand" => 'Variante ' . ($i + 1) . ' : deux variantes ont la même marque et le même emballage.']);
+                }
+            }
+            $used[$packaging->id] = true;
+
+            $pp = $old ?? new ProductPackaging(['product_id' => $product->id]);
+            // Une autre ligne de ce produit avec cet emballage (ancienne, non reprise) : on la réutilise
+            if (!$old) {
+                $pp = ProductPackaging::where('product_id', $product->id)->where('packaging_id', $packaging->id)
+                    ->whereNotIn('id', $keepIds)->first() ?? $pp;
+            }
+            $pp->fill([
+                'variant_id'    => $saved[$i]->id,
+                'packaging_id'  => $packaging->id,
+                'level'         => $lvl,
+                'quantity'      => $row['quantity'],
+                'quantity_unit' => $row['unit'],
+                'barcode'       => $row['barcode'] ?: null,
+            ])->save();
+            $keepIds[] = $pp->id;
+        }
+
+        ProductPackaging::where('product_id', $product->id)->whereNotIn('id', $keepIds ?: [0])->delete();
+        $gone = $product->variants->whereNotIn('id', collect($saved)->pluck('id'));
+        foreach ($gone as $variant) {
+            if ($variant->image) {
+                Storage::disk('public')->delete($variant->image);
+            }
+            $variant->delete();
+        }
+
+        $product->update(['packaging_id' => ProductPackaging::whereIn('id', $keepIds ?: [0])->orderByRaw("level = 'outer' desc")->value('packaging_id')]);
     }
 
     /** Type choisi dans la liste, ou écrit à la main (créé s'il n'existe pas encore). */
@@ -258,7 +392,7 @@ class ProductController extends Controller
         }
         $name = mb_strtoupper(mb_substr(trim($other), 0, 1)) . mb_substr(trim($other), 1);
         $packaging = Packaging::firstOrCreate(['name' => $name], ['level' => $level]);
-        if (!$packaging->level) {
+        if (!$packaging->level && !$packaging->type_id) {
             $packaging->update(['level' => $level]);
         }
 
@@ -304,34 +438,5 @@ class ProductController extends Controller
         if ($errors) {
             throw ValidationException::withMessages($errors);
         }
-    }
-
-    /**
-     * Remplace les emballages du produit par le conditionnement extérieur et le contenant unitaire.
-     * Chaque contenance est enregistrée dans l'unité de base du produit (g, mL, pcs) : le carton
-     * de 12 bocaux de 400 g vaut 4 800 g. La remarque d'un emballage conservé est gardée.
-     *
-     * @param array<string, array{packaging: Packaging, quantity: float, unit: string, barcode: ?string}> $rows
-     */
-    private function syncPackagings(Product $product, array $rows): void
-    {
-        // Libère d'abord les codes de ce produit : un code peut passer d'un niveau à l'autre
-        // sans heurter l'index unique.
-        ProductPackaging::where('product_id', $product->id)->update(['barcode' => null]);
-
-        $keepIds = [];
-        foreach ($rows as $level => $row) {
-            ProductPackaging::updateOrCreate(
-                ['product_id' => $product->id, 'packaging_id' => $row['packaging']->id],
-                [
-                    'level'         => $level,
-                    'quantity'      => $row['quantity'],
-                    'quantity_unit' => $row['unit'],
-                    'barcode'       => $row['barcode'] ?: null,
-                ]
-            );
-            $keepIds[] = $row['packaging']->id;
-        }
-        ProductPackaging::where('product_id', $product->id)->whereNotIn('packaging_id', $keepIds)->delete();
     }
 }

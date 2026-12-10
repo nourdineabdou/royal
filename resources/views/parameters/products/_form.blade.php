@@ -1,9 +1,9 @@
 {{--
-    Fiche produit (création et modification) : informations, puis deux blocs d'emballage
-    — conditionnement extérieur (carton, caisse…) et contenant unitaire (bocal, bouteille…) —
-    avec leur code-barres, et un calcul automatique « 1 carton = 12 bocaux × 400 g = 4,80 kg ».
-    Chaque liste propose les types courants, et « Autre… » pour écrire un nouveau type.
-    Variables : $product (null en création), $units, $categories, $outerTypes, $innerTypes, $pack,
+    Fiche produit (création et modification).
+    Un produit peut exister en plusieurs variantes par marque (Cartier, Delicia…) : chacune a son
+    conditionnement extérieur (carton…), son contenant unitaire (bocal…) et leurs codes-barres.
+    Le stock reste commun au produit, dans son unité de stock.
+    Variables : $product (null en création), $units, $categories, $outerTypes, $innerTypes, $variants,
                 $action, $method, $title, $submitLabel.
 --}}
 @php
@@ -12,8 +12,6 @@
     $input = 'w-full px-4 py-3 border border-gray-300 rounded-xl bg-white text-base focus:outline-none focus:ring-2 focus:ring-indigo-500';
     $label = 'block text-sm font-bold text-gray-800 mb-1.5';
     $help  = 'text-xs text-gray-500 mt-1.5 leading-relaxed';
-    $scanBtn = 'bc-cam-btn shrink-0 inline-flex items-center justify-center gap-2 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 active:bg-slate-950 text-white font-semibold';
-    $p = fn ($k) => old($k, $pack[$k] ?? null);
 
     $currentUnit = $units->firstWhere('id', old('unit_id', $product->unit_id ?? null));
     $baseSymbol = $currentUnit->symbol ?? '';
@@ -21,10 +19,14 @@
     $defaultUnit = strtolower($baseSymbol);
     $minValue = old('min_stock_display', $product && $product->min_stock !== null
         ? round($product->min_stock / \App\Support\Qty::displayUnit($product->unit->symbol ?? '')['factor'], 3) : '');
-    $unitLabel = fn ($u) => $u === 'l' ? 'L' : ($u === 'ml' ? 'mL' : $u);
+
+    // Après une erreur : on réaffiche ce qui a été saisi (sans les photos)
+    $rows = old('variants') !== null ? array_values(old('variants')) : $variants;
+    $manyOn = count($rows) > 1 || collect($rows)->contains(fn ($r) => filled($r['brand'] ?? null));
+    $shared = compact('outerTypes', 'innerTypes', 'unitChoices', 'defaultUnit', 'OTHER');
 @endphp
 
-<div class="max-w-5xl mx-auto pb-28 sm:pb-6">
+<div class="max-w-7xl mx-auto pb-28 sm:pb-6">
     <div class="flex items-center gap-3 mb-4 sm:mb-6">
         <a href="{{ route('purchases.products.index') }}" class="w-11 h-11 shrink-0 rounded-xl bg-white shadow-sm border border-gray-100 flex items-center justify-center text-indigo-600" aria-label="Retour">
             <i class="fas fa-arrow-left"></i>
@@ -38,13 +40,13 @@
         </div>
     @endif
 
-    <form action="{{ $action }}" method="POST" id="productForm" class="space-y-4">
+    <form action="{{ $action }}" method="POST" id="productForm" enctype="multipart/form-data" class="space-y-4">
         @csrf
         @if($method !== 'POST') @method($method) @endif
 
-        {{-- ── Informations du produit ─────────────────────────────────── --}}
+        {{-- ── Informations générales du produit ───────────────────────── --}}
         <section class="bg-white rounded-2xl shadow-sm border border-indigo-100 p-4 sm:p-6 space-y-4">
-            <h2 class="text-lg font-bold text-slate-900"><i class="fas fa-clipboard-list mr-2 text-indigo-600"></i>Informations du produit</h2>
+            <h2 class="text-lg font-bold text-slate-900"><i class="fas fa-clipboard-list mr-2 text-indigo-600"></i>Informations générales du produit</h2>
 
             <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
                 <div class="md:col-span-5">
@@ -61,15 +63,14 @@
                         @endforeach
                     </select>
                 </div>
-                <div class="md:col-span-3">
-                    <label for="brand" class="{{ $label }}">Marque</label>
-                    <input type="text" id="brand" name="brand" maxlength="100" placeholder="Ex : Cartier"
-                           value="{{ old('brand', $product->brand ?? '') }}" class="{{ $input }}">
-                </div>
+                <p class="md:col-span-3 flex items-start gap-2 text-sm text-slate-600 md:pt-7">
+                    <i class="fas fa-circle-info text-indigo-500 text-lg mt-0.5"></i>
+                    <span>Ce produit peut avoir plusieurs variantes (marques et conditionnements différents).</span>
+                </p>
             </div>
 
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 md:items-center">
-                <div>
+            <div class="grid grid-cols-1 md:grid-cols-12 gap-4 md:items-end">
+                <div class="md:col-span-5">
                     <label for="unit_id" class="{{ $label }}">Unité de stock (unité de gestion) <span class="text-red-500">*</span></label>
                     <select id="unit_id" name="unit_id" required style="width:100%" class="{{ $input }} @error('unit_id') border-red-500 @enderror">
                         <option value="">— Choisir l'unité —</option>
@@ -78,106 +79,36 @@
                         @endforeach
                     </select>
                 </div>
-                <p class="flex items-start gap-2 text-sm text-slate-600 md:pt-6">
-                    <i class="fas fa-circle-info text-indigo-500 text-lg mt-0.5"></i>
-                    <span>Le stock est compté dans cette unité. Les cartons et contenants ci-dessous sont convertis automatiquement.</span>
-                </p>
+                <label class="md:col-span-7 flex items-center gap-3 cursor-pointer select-none md:pb-2">
+                    <input type="checkbox" id="manyToggle" class="sr-only peer" @checked($manyOn)>
+                    <span class="relative w-12 h-7 shrink-0 rounded-full bg-gray-300 peer-checked:bg-indigo-600 transition after:content-[''] after:absolute after:top-1 after:left-1 after:w-5 after:h-5 after:rounded-full after:bg-white after:transition peer-checked:after:translate-x-5"></span>
+                    <span class="font-semibold text-slate-800">Gérer des variantes par marque</span>
+                    <i class="fas fa-circle-info text-indigo-500" title="Activez pour enregistrer plusieurs marques du même produit, chacune avec son carton, son contenant et ses codes-barres. Le stock reste commun."></i>
+                </label>
             </div>
         </section>
 
-        {{-- ── Conditionnements et codes-barres ───────────────────────── --}}
-        <section class="bg-white rounded-2xl shadow-sm border border-indigo-100 p-4 sm:p-6 space-y-4">
-            <h2 class="text-lg font-bold text-slate-900"><span class="inline-flex w-8 h-8 rounded-full bg-indigo-600 text-white items-center justify-center mr-2 text-sm"><i class="fas fa-cube"></i></span>Conditionnements et codes-barres</h2>
+        {{-- ── Variantes par marque (conditionnements) ─────────────────── --}}
+        <section class="bg-white rounded-2xl shadow-sm border border-indigo-100 p-3 sm:p-5 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <h2 class="text-lg font-bold text-slate-900"><span class="inline-flex w-9 h-9 rounded-xl bg-indigo-600 text-white items-center justify-center mr-2"><i class="fas fa-cube"></i></span><span id="variantsTitle">Variantes par marque (conditionnements)</span></h2>
+                <button type="button" id="addVariant" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white font-bold">
+                    <i class="fas fa-plus"></i> Ajouter une variante
+                </button>
+            </div>
 
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                @foreach(['outer' => ['Conditionnement extérieur', 'fa-box', 'Aucun', $outerTypes], 'inner' => ['Conditionnement unitaire (produit)', 'fa-jar', 'Aucun (vrac)', $innerTypes]] as $lvl => [$heading, $icon, $none, $types])
-                    @php $type = (string) $p($lvl . '_type'); @endphp
-                    <div class="packaging-row pkg-block rounded-xl border border-indigo-100 overflow-hidden" data-level="{{ $lvl }}">
-                        <div class="flex items-center justify-between gap-2 bg-indigo-50/60 px-4 py-3 border-b border-indigo-100">
-                            <h3 class="font-bold text-indigo-900 text-base"><i class="fas {{ $icon }} mr-2 text-indigo-600"></i>{{ $heading }}</h3>
-                            <button type="button" class="pkg-remove inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-red-600 hover:bg-red-50 text-sm font-semibold">
-                                <i class="fas fa-trash"></i> Retirer
-                            </button>
-                        </div>
-                        <div class="p-4 space-y-4">
-                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                <div>
-                                    <label class="block text-sm font-semibold text-gray-700 mb-1">{{ $lvl === 'outer' ? 'Type de conditionnement' : 'Type de contenant' }}</label>
-                                    <select name="{{ $lvl }}_type" id="{{ $lvl }}_type" class="pkg-type {{ $input }}" style="width:100%">
-                                        <option value="">{{ $none }}</option>
-                                        <option value="{{ $OTHER }}" @selected($type === $OTHER)>✏️ Autre (écrire un nouveau type)…</option>
-                                        @foreach($types as $t)
-                                            <option value="{{ $t->id }}" @selected($type === (string) $t->id)>{{ $t->name }}</option>
-                                        @endforeach
-                                    </select>
-                                    <button type="button" class="pkg-write mt-1.5 text-sm font-semibold text-indigo-600 hover:underline {{ $type === $OTHER ? 'hidden' : '' }}">
-                                        <i class="fas fa-pen mr-1"></i>Type absent de la liste ? Écrire un autre type
-                                    </button>
-                                    <input type="text" name="{{ $lvl }}_other" id="{{ $lvl }}_other" maxlength="100" value="{{ old($lvl . '_other') }}"
-                                           placeholder="{{ $lvl === 'outer' ? 'Ex : Palette, Plateau…' : 'Ex : Barquette, Brique, Tube…' }}"
-                                           class="pkg-other {{ $type === $OTHER ? '' : 'hidden' }} mt-2 {{ $input }} @error($lvl . '_other') border-red-500 @enderror">
-                                </div>
-                                <div class="pkg-detail">
-                                    <label class="block text-sm font-semibold text-gray-700 mb-1">Contenance <span class="text-red-500">*</span></label>
-                                    @if($lvl === 'outer')
-                                        {{-- Avec contenant unitaire : nombre de contenants ; sinon : quantité + unité --}}
-                                        <div class="outer-by-count flex items-stretch border border-gray-300 rounded-xl bg-white overflow-hidden focus-within:ring-2 focus-within:ring-indigo-500 @error('outer_count') border-red-500 @enderror">
-                                            <input type="number" step="any" min="1" name="outer_count" id="outer_count" inputmode="numeric" placeholder="12"
-                                                   value="{{ $p('outer_count') }}" class="w-full min-w-0 px-3 py-3 text-base focus:outline-none">
-                                            <span id="outer_count_suffix" class="flex items-center bg-gray-100 px-3 text-sm font-semibold text-gray-700 whitespace-nowrap border-l border-gray-200">unités</span>
-                                        </div>
-                                        <div class="outer-by-qty flex items-stretch border border-gray-300 rounded-xl bg-white overflow-hidden focus-within:ring-2 focus-within:ring-indigo-500 @error('outer_quantity') border-red-500 @enderror">
-                                            <input type="number" step="any" min="0.001" name="outer_quantity" id="outer_quantity" inputmode="decimal" placeholder="25"
-                                                   value="{{ $p('outer_quantity') }}" class="w-full min-w-0 px-3 py-3 text-base focus:outline-none">
-                                            <select name="outer_unit" id="outer_unit" class="pkg-unit native-select bg-gray-100 px-3 text-sm font-semibold text-gray-700 focus:outline-none border-l border-gray-200">
-                                                @foreach($unitChoices as $u)<option value="{{ $u }}" @selected(($p('outer_unit') ?: $defaultUnit) === $u)>{{ $unitLabel($u) }}</option>@endforeach
-                                            </select>
-                                        </div>
-                                    @else
-                                        <div class="flex items-stretch border border-gray-300 rounded-xl bg-white overflow-hidden focus-within:ring-2 focus-within:ring-indigo-500 @error('inner_quantity') border-red-500 @enderror">
-                                            <input type="number" step="any" min="0.001" name="inner_quantity" id="inner_quantity" inputmode="decimal" placeholder="400"
-                                                   value="{{ $p('inner_quantity') }}" class="w-full min-w-0 px-3 py-3 text-base focus:outline-none">
-                                            <select name="inner_unit" id="inner_unit" class="pkg-unit native-select bg-gray-100 px-3 text-sm font-semibold text-gray-700 focus:outline-none border-l border-gray-200">
-                                                @foreach($unitChoices as $u)<option value="{{ $u }}" @selected(($p('inner_unit') ?: $defaultUnit) === $u)>{{ $unitLabel($u) }}</option>@endforeach
-                                            </select>
-                                        </div>
-                                    @endif
-                                </div>
-                            </div>
-
-                            <div class="pkg-detail">
-                                <div class="flex items-center justify-between mb-1">
-                                    <label for="{{ $lvl }}_barcode" class="block text-sm font-semibold text-gray-700">Code-barres <span class="pkg-name-of font-normal text-gray-500"></span></label>
-                                    <span class="pkg-code-state text-xs font-semibold"></span>
-                                </div>
-                                <div class="flex gap-2">
-                                    <input type="text" name="{{ $lvl }}_barcode" id="{{ $lvl }}_barcode" data-bc-cam="1" inputmode="numeric" maxlength="64" autocomplete="off"
-                                           placeholder="Scanner ou taper" value="{{ $p($lvl . '_barcode') }}"
-                                           class="flex-1 min-w-0 px-3 py-3 border border-gray-300 rounded-xl bg-white font-mono text-base focus:outline-none focus:ring-2 focus:ring-indigo-500 @error($lvl . '_barcode') border-red-500 @enderror">
-                                    <button type="button" title="Scanner avec la caméra" class="{{ $scanBtn }}">
-                                        <i class="fas fa-camera"></i><span>Scanner</span>
-                                    </button>
-                                </div>
-                            </div>
-
-                            <p class="pkg-empty hidden text-sm text-gray-400 text-center border border-dashed border-gray-300 rounded-xl py-4">
-                                {{ $lvl === 'outer' ? 'Pas de conditionnement extérieur : le produit est acheté à l\'unité.' : 'Pas de contenant : le produit est en vrac.' }}
-                            </p>
-                        </div>
-                    </div>
+            <div id="variants" class="space-y-3">
+                @foreach($rows as $i => $v)
+                    @include('parameters.products._variant', ['i' => $i, 'v' => $v] + $shared)
                 @endforeach
             </div>
 
-            {{-- Calcul automatique --}}
-            <div class="rounded-xl border border-emerald-200 bg-emerald-50 p-4 sm:p-5 flex flex-col md:flex-row md:items-center gap-4">
-                <div class="flex-1 min-w-0">
-                    <p class="font-bold text-slate-900 text-base"><i class="fas fa-calculator mr-2 text-emerald-600 text-xl align-middle"></i>Calcul automatique</p>
-                    <p id="calcLine" class="mt-2 text-xl sm:text-2xl font-semibold text-slate-900"></p>
-                </div>
-                <div id="calcTotalBox" class="md:border-l md:border-emerald-200 md:pl-6 text-center">
-                    <p id="calcTotalLabel" class="font-semibold text-slate-800">Contenance totale</p>
-                    <p id="calcTotal" class="mt-1 inline-block rounded-xl bg-green-600 text-white text-3xl sm:text-4xl font-extrabold px-6 py-2"></p>
-                </div>
+            {{-- Résumé des variantes --}}
+            <div id="summary" class="rounded-xl bg-indigo-50/70 border border-indigo-100 px-4 py-3 flex flex-wrap items-center gap-x-8 gap-y-2">
+                <p class="font-bold text-slate-900 text-base"><i class="fas fa-cube text-indigo-600 mr-2"></i>Résumé des variantes</p>
+                <p class="text-slate-700"><i class="fas fa-tag text-slate-500 mr-1.5"></i><strong id="sumVariants" class="text-xl text-slate-900"></strong></p>
+                <p class="text-slate-700"><i class="fas fa-box text-slate-500 mr-1.5"></i><span id="sumUnits"></span></p>
+                <p class="text-slate-700"><i class="fas fa-weight-hanging text-slate-500 mr-1.5"></i><span id="sumTotal"></span></p>
             </div>
         </section>
 
@@ -209,23 +140,28 @@
         </div>
 
         {{-- ── Enregistrer : fixé en bas sur téléphone ──────────────────── --}}
-        <div class="fixed sm:static bottom-0 inset-x-0 z-40 bg-white/95 sm:bg-transparent backdrop-blur sm:backdrop-blur-none border-t sm:border-0 border-gray-200 p-3 sm:p-0 flex gap-3 sm:justify-end"
+        <div class="fixed sm:static bottom-0 inset-x-0 z-40 bg-white/95 sm:bg-transparent backdrop-blur sm:backdrop-blur-none border-t sm:border-0 border-gray-200 p-3 sm:p-0 flex gap-3 sm:justify-between"
              style="padding-bottom: max(.75rem, env(safe-area-inset-bottom))">
-            <a href="{{ route('purchases.products.index') }}" class="px-5 py-3.5 rounded-xl bg-gray-200 text-gray-700 font-semibold text-center">Annuler</a>
-            <button type="submit" class="flex-1 sm:flex-none sm:px-10 py-3.5 rounded-xl bg-green-600 hover:bg-green-700 text-white font-bold text-base">
-                <i class="fas fa-save mr-2"></i>{{ $submitLabel }}
+            <a href="{{ route('purchases.products.index') }}" class="px-6 py-3.5 rounded-xl bg-white border border-gray-300 text-gray-700 font-semibold text-center">Annuler</a>
+            <button type="submit" class="flex-1 sm:flex-none sm:px-10 py-3.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white font-bold text-base">
+                <i class="fas fa-floppy-disk mr-2"></i>{{ $submitLabel }}
             </button>
         </div>
     </form>
 </div>
 
+<template id="variantTemplate">
+    @include('parameters.products._variant', ['i' => '__I__', 'v' => []] + $shared)
+</template>
+
 <script>
 (function () {
     const OTHER = @json($OTHER);
     const $id = id => document.getElementById(id);
-    const unitSel = $id('unit_id');
-    const blocks = { outer: document.querySelector('.pkg-block[data-level="outer"]'), inner: document.querySelector('.pkg-block[data-level="inner"]') };
+    const list = $id('variants'), unitSel = $id('unit_id'), toggle = $id('manyToggle');
     const num = v => parseFloat(String(v || '').replace(',', '.')) || 0;
+    const cards = () => [...list.querySelectorAll('.variant-card')];
+    let seq = 1000;
 
     const unitSymbol = () => {
         const m = (unitSel.options[unitSel.selectedIndex]?.text || '').match(/\(([^)]+)\)\s*$/);
@@ -235,9 +171,9 @@
     const unitLabel = u => u === 'l' ? 'L' : u === 'ml' ? 'mL' : u;
     const factor = sel => { const b = unitSymbol().toLowerCase(), u = sel.value; return (b === 'g' && u === 'kg') || (b === 'ml' && u === 'l') ? 1000 : 1; };
 
-    // Pluriel simple : bocal → bocaux, boîte métallique → boîtes métalliques, seau → seaux
+    // Pluriel simple du nom court : bocal → bocaux, « Carton · Delicia » → cartons
     function plural(name, n) {
-        name = String(name || '').trim().split(/\s+(?:de|d'|\()\s*/)[0].toLowerCase();
+        name = String(name || '').trim().split(/\s+(?:de|d'|\(|·)\s*/)[0].toLowerCase();
         if (n < 2) return name;
         const words = name.split(' ');
         for (let i = 0; i < words.length; i++) {
@@ -248,27 +184,26 @@
         return words.join(' ');
     }
     const fr = (n, d) => n.toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d === 0 ? 3 : d });
-    // 4800 g → « 4,80 kg » ; 400 g → « 400 g » ; 12 pcs → « 12 pcs »
+    // 4800 g → « 4,80 kg » ; 400 g → « 400 g »
     function pretty(q) {
-        const sym = unitSymbol(), low = sym.toLowerCase();
+        const low = unitSymbol().toLowerCase();
         if (low === 'g' && q >= 1000) return fr(q / 1000, 2) + ' kg';
         if (low === 'ml' && q >= 1000) return fr(q / 1000, 2) + ' L';
-        return fr(q, 0) + ' ' + (sym || '');
+        return fr(q, 0) + ' ' + unitSymbol();
     }
 
-    const typeSel = lvl => $id(lvl + '_type');
-    const typeName = lvl => {
-        const s = typeSel(lvl);
+    const block = (card, lvl) => card.querySelector('.pkg-block[data-level="' + lvl + '"]');
+    const typeSel = (card, lvl) => block(card, lvl).querySelector('.pkg-type');
+    const typeName = (card, lvl) => {
+        const s = typeSel(card, lvl);
         if (!s.value) return '';
-        if (s.value === OTHER) return $id(lvl + '_other').value.trim();
+        if (s.value === OTHER) return block(card, lvl).querySelector('.pkg-other').value.trim();
         return (s.options[s.selectedIndex]?.text || '').trim();
     };
-    const has = lvl => !!typeSel(lvl).value;
 
-    // Listes d'unités (g/kg, mL/L…) selon l'unité de stock
     function fillUnits() {
         const opts = unitOptions(unitSymbol().toLowerCase());
-        document.querySelectorAll('.pkg-unit').forEach(sel => {
+        document.querySelectorAll('#variants .pkg-unit').forEach(sel => {
             const cur = sel.value;
             sel.innerHTML = '';
             opts.forEach(u => sel.add(new Option(unitLabel(u), u)));
@@ -278,109 +213,175 @@
         $id('min_stock_unit').textContent = ({ g: 'kg', ml: 'L' })[low] || unitSymbol();
     }
 
-    function refresh() {
-        const hasOuter = has('outer'), hasInner = has('inner');
-        Object.entries(blocks).forEach(([lvl, b]) => {
-            const on = has(lvl);
+    // Calcule une variante ; renvoie { outerBase, innerCount } pour le résumé
+    function refreshCard(card) {
+        const hasOuter = !!typeSel(card, 'outer').value, hasInner = !!typeSel(card, 'inner').value;
+        ['outer', 'inner'].forEach(lvl => {
+            const b = block(card, lvl), on = !!typeSel(card, lvl).value, isOther = typeSel(card, lvl).value === OTHER;
             b.querySelectorAll('.pkg-detail').forEach(el => el.classList.toggle('hidden', !on));
             b.querySelector('.pkg-empty').classList.toggle('hidden', on);
             b.querySelector('.pkg-remove').classList.toggle('invisible', !on);
-            b.querySelector('.pkg-other').classList.toggle('hidden', typeSel(lvl).value !== OTHER);
-            b.querySelector('.pkg-write').classList.toggle('hidden', typeSel(lvl).value === OTHER);
+            b.querySelector('.pkg-other').classList.toggle('hidden', !isOther);
+            b.querySelector('.pkg-write').classList.toggle('hidden', isOther);
             b.classList.toggle('bg-gray-50', !on);
-            const code = $id(lvl + '_barcode').value.trim();
-            const st = b.querySelector('.pkg-code-state');
+            const code = b.querySelector('.pkg-barcode').value.trim(), st = b.querySelector('.pkg-code-state');
             st.innerHTML = code ? '<i class="fas fa-circle-check"></i> Code enregistré' : '<i class="far fa-circle"></i> Pas de code';
-            st.className = 'pkg-code-state text-xs font-semibold ' + (code ? 'text-emerald-600' : 'text-gray-400');
-            const nm = typeName(lvl);
-            b.querySelector('.pkg-name-of').textContent = nm ? '· ' + nm : '';
+            st.className = 'pkg-code-state text-[11px] font-semibold ' + (code ? 'text-emerald-600' : 'text-gray-400');
         });
 
-        // Carton : nombre de contenants (si contenant unitaire) ou quantité directe
-        blocks.outer.querySelector('.outer-by-count').classList.toggle('hidden', !hasInner);
-        blocks.outer.querySelector('.outer-by-qty').classList.toggle('hidden', hasInner);
-        const count = num($id('outer_count').value);
-        $id('outer_count_suffix').textContent = hasInner ? plural(typeName('inner') || 'unité', Math.max(count, 2)) : '';
+        const ob = block(card, 'outer');
+        ob.querySelector('.outer-by-count').classList.toggle('hidden', !hasInner);
+        ob.querySelector('.outer-by-qty').classList.toggle('hidden', hasInner);
+        const count = num(ob.querySelector('.outer-count').value);
+        ob.querySelector('.outer-count-suffix').textContent = hasInner ? plural(typeName(card, 'inner') || 'unité', Math.max(count, 2)) : '';
 
-        // Calcul automatique
-        const innerUnit = $id('inner_unit');
-        const innerShown = num($id('inner_quantity').value);
-        const innerBase = innerShown * factor(innerUnit);
-        const innerTxt = innerShown ? fr(innerShown, 0) + ' ' + unitLabel(innerUnit.value) : '…';
-        const outerName = typeName('outer'), innerName = typeName('inner');
-        let line = '', total = '', totalLabel = 'Contenance totale';
+        const iu = card.querySelector('.inner-unit'), innerShown = num(card.querySelector('.inner-qty').value);
+        const innerBase = innerShown * factor(iu);
+        const innerTxt = innerShown ? fr(innerShown, 0) + ' ' + unitLabel(iu.value) : '…';
+        const on = typeName(card, 'outer'), inn = typeName(card, 'inner');
+        let line = '', total = 0, res = { outerBase: 0, innerCount: 0, outers: 0 };
 
         if (hasOuter && hasInner) {
-            line = '1 ' + plural(outerName, 1) + ' = <strong>' + (count ? fr(count, 0) : '…') + ' ' + plural(innerName, Math.max(count, 2)) + '</strong> × <strong>' + innerTxt + '</strong>';
-            total = count && innerBase ? pretty(count * innerBase) : '';
-            totalLabel = 'Contenance totale par ' + plural(outerName, 1);
+            line = '1 ' + plural(on, 1) + ' = <strong>' + (count ? fr(count, 0) : '…') + '</strong> × <strong>' + innerTxt + '</strong>';
+            total = count * innerBase;
+            res = { outerBase: total, innerCount: count, outers: 1 };
         } else if (hasOuter) {
-            const q = num($id('outer_quantity').value), u = $id('outer_unit');
-            line = '1 ' + plural(outerName, 1) + ' = <strong>' + (q ? fr(q, 0) + ' ' + unitLabel(u.value) : '…') + '</strong>';
-            total = q ? pretty(q * factor(u)) : '';
-            totalLabel = 'Contenance par ' + plural(outerName, 1);
+            const q = num(card.querySelector('.outer-qty').value), u = card.querySelector('.outer-unit');
+            line = '1 ' + plural(on, 1) + ' = <strong>' + (q ? fr(q, 0) + ' ' + unitLabel(u.value) : '…') + '</strong>';
+            total = q * factor(u);
+            res = { outerBase: total, innerCount: 0, outers: 1 };
         } else if (hasInner) {
-            line = '1 ' + plural(innerName, 1) + ' = <strong>' + innerTxt + '</strong> <span class="block text-sm font-normal text-slate-500 mt-1">Pas de conditionnement extérieur : le stock se compte en ' + plural(innerName, 2) + '.</span>';
-            total = innerBase ? pretty(innerBase) : '';
-            totalLabel = 'Contenance par ' + plural(innerName, 1);
+            line = '1 ' + plural(inn, 1) + ' = <strong>' + innerTxt + '</strong>';
+            total = innerBase;
+            res = { outerBase: total, innerCount: 1, outers: 0 };
         } else {
-            line = '<span class="text-base font-normal text-slate-600">Produit en vrac : le stock se compte directement en ' + (({ g: 'kg', ml: 'L' })[unitSymbol().toLowerCase()] || unitSymbol() || 'unités') + '.</span>';
+            line = '<span class="text-slate-500">En vrac</span>';
         }
-        $id('calcLine').innerHTML = line;
-        $id('calcTotal').textContent = total;
-        $id('calcTotalLabel').textContent = totalLabel;
-        $id('calcTotalBox').classList.toggle('hidden', !total);
+        card.querySelector('.calc-line').innerHTML = line;
+        const t = card.querySelector('.calc-total');
+        t.textContent = total ? pretty(total) : '';
+        t.classList.toggle('hidden', !total);
+        res.innerName = inn;
+        res.outerName = on;
+        return res;
     }
 
-    // Select2 sur les listes de types : écoute via jQuery ; listes d'unités laissées natives
-    jQuery(function ($) {
-        $('.native-select').each(function () { if ($(this).hasClass('select2-hidden-accessible')) $(this).select2('destroy'); });
+    function refresh() {
+        const all = cards(), many = toggle.checked;
+        let totalBase = 0, inner = 0, outers = 0, innerNames = new Set(), outerNames = new Set();
+        all.forEach((card, k) => {
+            card.querySelector('.variant-num').textContent = k + 1;
+            card.querySelector('.variant-badge').classList.toggle('hidden', !many);
+            card.querySelector('.variant-remove').classList.toggle('invisible', all.length < 2);
+            card.querySelector('.brand-star').classList.toggle('hidden', !many);
+            const r = refreshCard(card);
+            totalBase += r.outerBase; inner += r.innerCount; outers += r.outers;
+            if (r.innerName) innerNames.add(plural(r.innerName, 2));
+            if (r.outerName) outerNames.add(plural(r.outerName, 2));
+        });
+        $id('addVariant').classList.toggle('hidden', !many);
+        $id('variantsTitle').textContent = many ? 'Variantes par marque (conditionnements)' : 'Conditionnements et codes-barres';
+        $id('summary').classList.toggle('hidden', !many);
+        const n = all.length;
+        $id('sumVariants').innerHTML = n + ' <span class="text-base font-normal">variante' + (n > 1 ? 's' : '') + ' (marques)</span>';
+        const iName = innerNames.size === 1 ? [...innerNames][0] : 'contenants';
+        const oName = outerNames.size === 1 ? [...outerNames][0] : 'conditionnements';
+        $id('sumUnits').innerHTML = inner ? '<strong class="text-xl text-slate-900">' + fr(inner, 0) + '</strong> ' + iName + (outers ? ' par ' + outers + ' ' + (outers > 1 ? oName : plural(oName, 1)) : '') : '—';
+        $id('sumTotal').innerHTML = totalBase ? '<strong class="text-xl text-slate-900">' + pretty(totalBase) + '</strong> au total' : '—';
+    }
 
-        // Listes de types : on peut aussi taper un nom absent de la liste → « ➕ Créer « Barquette » »
-        $('.pkg-type').each(function () {
-            if ($(this).hasClass('select2-hidden-accessible')) $(this).select2('destroy');
-            $(this).select2({
+    // ── Listes de types : select2 avec saisie libre (« ➕ Créer « Barquette » ») ──
+    function initTypes(scope) {
+        jQuery(scope).find('.native-select').each(function () { if (jQuery(this).hasClass('select2-hidden-accessible')) jQuery(this).select2('destroy'); });
+        jQuery(scope).find('.pkg-type').each(function () {
+            const $s = jQuery(this);
+            if ($s.hasClass('select2-hidden-accessible')) $s.select2('destroy');
+            $s.select2({
                 width: '100%',
                 tags: true,
                 language: { noResults: () => 'Aucun type trouvé' },
                 createTag: p => {
-                    const t = $.trim(p.term);
+                    const t = jQuery.trim(p.term);
                     if (!t) return null;
-                    const exists = $(this).find('option').filter((i, o) => o.text.trim().toLowerCase() === t.toLowerCase()).length;
+                    const exists = $s.find('option').filter((i, o) => o.text.trim().toLowerCase() === t.toLowerCase()).length;
                     return exists ? null : { id: '__new__' + t, text: '➕ Créer « ' + t + ' »', newTag: true, name: t };
                 },
-                insertTag: (data, tag) => data.splice(1, 0, tag), // juste sous « Aucun »
+                insertTag: (data, tag) => data.splice(1, 0, tag),
             });
-        }).on('select2:select', function (e) {
-            const d = e.params.data;
-            if (!d.newTag) return;
-            $(this).find('option[value^="__new__"]').remove();
-            $id(this.id.replace('_type', '_other')).value = d.name;
-            $(this).val(OTHER).trigger('change');
+            $s.off('.pkg').on('select2:select.pkg', function (e) {
+                const d = e.params.data;
+                if (!d.newTag) return;
+                $s.find('option[value^="__new__"]').remove();
+                this.closest('.pkg-block').querySelector('.pkg-other').value = d.name;
+                $s.val(OTHER).trigger('change');
+            }).on('change.pkg', function () {
+                refresh();
+                const other = this.closest('.pkg-block').querySelector('.pkg-other');
+                if (this.value === OTHER && !other.value) other.focus();
+            });
         });
+    }
 
-        $('.pkg-type').on('change', function () {
-            refresh();
-            const other = $id(this.id.replace('_type', '_other'));
-            if (this.value === OTHER && !other.value) other.focus();
-        });
-        $('.pkg-write').on('click', function () {
-            const sel = $(this).closest('.pkg-block').find('.pkg-type');
-            sel.val(OTHER).trigger('change');
-            $id(sel.attr('id').replace('_type', '_other')).focus();
-        });
-        $(unitSel).on('change', () => { fillUnits(); refresh(); });
+    function addVariant() {
+        const html = $id('variantTemplate').innerHTML.replaceAll('__I__', String(++seq));
+        const wrap = document.createElement('div');
+        wrap.innerHTML = html.trim();
+        const card = wrap.firstElementChild;
+        list.appendChild(card);
+        fillUnits();
+        refresh();
+        // Après l'initialisation automatique des listes par le gabarit (qui suit l'ajout au DOM)
+        setTimeout(() => { initTypes(card); refresh(); }, 0);
+        card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        card.querySelector('.variant-brand').focus({ preventScroll: true });
+    }
+
+    jQuery(function () {
+        initTypes(list);
+        jQuery(unitSel).on('change', () => { fillUnits(); refresh(); });
     });
-    document.querySelectorAll('.pkg-remove').forEach(btn => btn.addEventListener('click', () => {
-        const lvl = btn.closest('.pkg-block').dataset.level;
-        jQuery(typeSel(lvl)).val('').trigger('change');
-    }));
-    document.getElementById('productForm').addEventListener('input', refresh);
-    document.getElementById('productForm').addEventListener('change', refresh);
+
+    $id('addVariant').addEventListener('click', addVariant);
+    toggle.addEventListener('change', () => {
+        if (!toggle.checked && cards().length > 1) {
+            alert('Ce produit a plusieurs variantes : supprimez-en d\'abord pour n\'en garder qu\'une.');
+            toggle.checked = true;
+        }
+        refresh();
+    });
+
+    list.addEventListener('click', e => {
+        const card = e.target.closest('.variant-card');
+        if (!card) return;
+        if (e.target.closest('.variant-remove')) {
+            const brand = card.querySelector('.variant-brand').value.trim();
+            if (cards().length > 1 && confirm('Supprimer la variante' + (brand ? ' « ' + brand + ' »' : '') + ' ?')) { card.remove(); refresh(); }
+            return;
+        }
+        const rm = e.target.closest('.pkg-remove');
+        if (rm) { jQuery(rm.closest('.pkg-block').querySelector('.pkg-type')).val('').trigger('change'); return; }
+        const wr = e.target.closest('.pkg-write');
+        if (wr) {
+            const b = wr.closest('.pkg-block');
+            jQuery(b.querySelector('.pkg-type')).val(OTHER).trigger('change');
+            b.querySelector('.pkg-other').focus();
+        }
+    });
+    // Photo : aperçu immédiat
+    list.addEventListener('change', e => {
+        const input = e.target.closest('.variant-file');
+        if (!input || !input.files[0]) return;
+        const card = input.closest('.variant-card'), img = card.querySelector('.variant-img');
+        img.src = URL.createObjectURL(input.files[0]);
+        img.classList.remove('hidden');
+        card.querySelector('.variant-noimg').classList.add('hidden');
+    });
+    $id('productForm').addEventListener('input', refresh);
+    $id('productForm').addEventListener('change', refresh);
 
     // Douchettes : « Entrée » après le code ne doit pas envoyer le formulaire
     document.addEventListener('keydown', e => {
-        if (e.key === 'Enter' && e.target.matches('#outer_barcode, #inner_barcode')) e.preventDefault();
+        if (e.key === 'Enter' && e.target.matches('.pkg-barcode')) e.preventDefault();
     });
 
     const consumable = $id('is_consumable'), price = $id('sale_price');
@@ -391,5 +392,5 @@
 })();
 </script>
 
-{{-- Caméra pour les codes-barres (les boutons « Scanner » sont déjà dans le formulaire) --}}
-@include('partials.barcode-camera', ['selector' => '#outer_barcode, #inner_barcode'])
+{{-- Caméra pour les codes-barres (les boutons sont déjà à côté de chaque champ) --}}
+@include('partials.barcode-camera', ['selector' => '.pkg-barcode'])

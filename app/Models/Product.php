@@ -144,16 +144,47 @@ class Product extends Model
         return $this->brand ? $this->name . ' (' . $this->brand . ')' : $this->name;
     }
 
+    public function variants()
+    {
+        return $this->hasMany(ProductVariant::class)->orderBy('position')->orderBy('id');
+    }
+
     /**
-     * Les deux niveaux d'emballage du produit : extérieur (carton…) et unitaire (bocal…).
-     * Fiches créées avant cette distinction : le plus grand est l'extérieur ; s'il n'y en a
-     * qu'un, c'est un extérieur quand son nom commence par Carton, Caisse, Sac, Pack ou Fardeau.
+     * Les deux niveaux d'emballage de la 1re variante (ou de tous les emballages s'il n'y a pas de variante).
      *
      * @return array{outer: ?ProductPackaging, inner: ?ProductPackaging}
      */
     public function packagingLevels(): array
     {
-        $list = $this->productPackagings->filter(fn ($pp) => (float) $pp->quantity > 0)
+        $first = $this->variants->first();
+
+        return self::levelsOf($first ? $first->packagingsFrom($this->productPackagings, true) : $this->productPackagings);
+    }
+
+    /**
+     * Variantes avec leurs deux niveaux d'emballage.
+     *
+     * @return \Illuminate\Support\Collection<int, array{variant: ?ProductVariant, outer: ?ProductPackaging, inner: ?ProductPackaging}>
+     */
+    public function variantLevels(): \Illuminate\Support\Collection
+    {
+        if ($this->variants->isEmpty()) {
+            return collect([['variant' => null] + self::levelsOf($this->productPackagings)]);
+        }
+
+        return $this->variants->values()->map(fn (ProductVariant $v, $i) => ['variant' => $v] + self::levelsOf($v->packagingsFrom($this->productPackagings, $i === 0)));
+    }
+
+    /**
+     * Extérieur (carton…) et unitaire (bocal…) parmi des emballages.
+     * Fiches créées avant cette distinction : le plus grand est l'extérieur ; s'il n'y en a
+     * qu'un, c'est un extérieur quand son nom commence par Carton, Caisse, Sac, Pack ou Fardeau.
+     *
+     * @return array{outer: ?ProductPackaging, inner: ?ProductPackaging}
+     */
+    public static function levelsOf(\Illuminate\Support\Collection $packagings): array
+    {
+        $list = $packagings->filter(fn ($pp) => (float) $pp->quantity > 0)
             ->sortByDesc(fn ($pp) => (float) $pp->quantity)->values();
 
         $outer = $list->firstWhere('level', 'outer');
@@ -176,10 +207,24 @@ class Product extends Model
         return ['outer' => $outer, 'inner' => $inner];
     }
 
-    /** « 1 carton = 12 bocaux × 400 g (4,8 kg) », ou null sans emballage. */
+    /**
+     * « 1 carton = 12 bocaux × 400 g (4,8 kg) », ou null sans emballage.
+     * Plusieurs variantes : « Cartier : 1 carton = … ; Delicia : 1 carton = … ».
+     */
     public function packagingSummary(): ?string
     {
-        ['outer' => $outer, 'inner' => $inner] = $this->packagingLevels();
+        $variants = $this->variantLevels();
+        if ($variants->count() > 1) {
+            return $variants->map(fn ($l) => trim(($l['variant']?->brand ?: 'Sans marque') . ' : ' . ($this->levelsSummary($l) ?? 'vrac')))->implode(' ; ');
+        }
+
+        return $this->levelsSummary($variants->first());
+    }
+
+    /** @param array{outer: ?ProductPackaging, inner: ?ProductPackaging} $levels */
+    public function levelsSummary(array $levels): ?string
+    {
+        ['outer' => $outer, 'inner' => $inner] = $levels;
         $u = $this->unit->symbol ?? '';
 
         if ($outer && $inner) {

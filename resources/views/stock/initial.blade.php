@@ -180,21 +180,24 @@
         p.packagings.forEach(pp => { if (pp.barcode) CODES.set(norm(pp.barcode), { pid: String(p.id), pack: String(pp.id) }); });
     });
 
-    const innerOf = p => p.packagings.find(pp => pp.level === 'inner') || null;
+    // Contenant unitaire de la ligne (celui de la même variante / marque)
+    const short = name => String(name || '').split(' · ')[0];
 
-    // Lignes de comptage d'un produit : carton, contenant unitaire (et autres emballages), puis le vrac.
+    // Lignes de comptage : pour chaque marque, son carton puis son contenant ; puis le vrac.
     function choices(p) {
-        const d = disp(p.unit), inner = innerOf(p);
+        const d = disp(p.unit);
         const list = p.packagings.map(pp => {
-            const isOuter = pp.level === 'outer' || (inner && pp.id !== inner.id && pp.qty > inner.qty);
-            const n = inner && isOuter ? pp.qty / inner.qty : 0;
+            const inner = pp.inner && pp.level !== 'inner' ? pp.inner : null;
+            const n = inner ? pp.qty / inner.qty : 0;
             return {
-                id: String(pp.id), name: pp.name, f: pp.qty, level: pp.level,
-                icon: isOuter ? 'fa-box' : 'fa-jar',
+                id: String(pp.id), name: p.variants > 1 ? short(pp.name) : pp.name, f: pp.qty, level: pp.level,
+                brand: pp.brand, variant: pp.variant,
+                unitInner: pp.inner, // pour « 60 bocaux »
+                icon: pp.level === 'outer' || n ? 'fa-box' : 'fa-jar',
                 hint: n ? nf.format(n) + ' ' + plural(inner.name, n) + ' × ' + friendly(inner.qty, p.unit) : friendly(pp.qty, p.unit),
             };
         });
-        list.push({ id: 'v', name: 'En vrac', f: d[1], hint: 'en ' + d[0], bulk: true, icon: 'fa-scale-balanced' });
+        list.push({ id: 'v', name: 'En vrac', f: d[1], hint: 'en ' + d[0], bulk: true, icon: 'fa-scale-balanced', variant: 'v' });
         return list;
     }
 
@@ -204,29 +207,17 @@
 
     const current = pid => CURRENT[pid] || 0;
 
-    // « 60 bocaux » (si le produit a un contenant unitaire) + poids
-    function equals(p, base, bulk) {
-        const inner = innerOf(p);
-        if (inner && !bulk) {
-            const k = Math.round(base / inner.qty * 1000) / 1000;
-            return { main: nf.format(k) + ' ' + plural(inner.name, k || 2), sub: weight(base, p.unit) };
+    // « 60 bocaux » (si la ligne a un contenant unitaire) + poids
+    function equals(c, base) {
+        if (c.unitInner && !c.bulk) {
+            const k = Math.round(base / c.unitInner.qty * 1000) / 1000;
+            return { main: nf.format(k) + ' ' + plural(c.unitInner.name, k || 2), sub: weight(base, cur.unit), k, inner: plural(c.unitInner.name, 2) };
         }
-        return { main: weight(base, p.unit), sub: '' };
+        return { main: weight(base, cur.unit), sub: '' };
     }
 
-    function pick(pid, keepCounts) {
-        const next = CATALOG.get(String(pid)) || null;
-        if (!keepCounts || !cur || !next || cur.id !== next.id) counts = new Map();
-        cur = next;
-        $id('picked').classList.toggle('hidden', !cur);
-        if (!cur) return refresh();
-        if (prod.value !== String(cur.id)) jQuery(prod).val(String(cur.id)).trigger('change.select2');
-        $id('pickedName').textContent = cur.name + (cur.brand ? ' (' + cur.brand + ')' : '');
-        $id('pickedUnit').innerHTML = 'Unité de stock : <strong>' + esc((cur.unit_name || cur.unit) + (cur.unit_name ? ' (' + cur.unit + ')' : '')) + '</strong>';
-        $id('pickedSummary').innerHTML = cur.summary ? 'Conditionnements : <strong>' + esc(cur.summary) + '</strong>' : 'Aucun conditionnement : comptez en vrac.';
-        $id('cur').innerHTML = 'Stock actuel : <strong>' + esc(friendly(current(cur.id), cur.unit)) + '</strong>';
-        $id('packs').innerHTML = choices(cur).map(c =>
-            '<div class="pack-row rounded-xl border border-slate-200 p-3 flex flex-wrap items-center gap-3" data-pack="' + c.id + '">' +
+    function rowHtml(c) {
+        return '<div class="pack-row rounded-xl border border-slate-200 p-3 flex flex-wrap items-center gap-3" data-pack="' + c.id + '">' +
               '<div class="flex items-center gap-3 flex-1 min-w-[12rem]">' +
                 '<span class="w-12 h-12 shrink-0 rounded-xl flex items-center justify-center text-2xl ' + (c.icon === 'fa-box' ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-600') + '"><i class="fa-solid ' + c.icon + '"></i></span>' +
                 '<div class="min-w-0"><p class="font-bold text-slate-900 text-base leading-tight">' + esc(c.name) + '</p>' +
@@ -239,7 +230,32 @@
                 '<span class="text-xl font-bold text-slate-400 px-1">=</span>' +
                 '<div class="pack-eq w-28 sm:w-32 rounded-xl px-2 py-1.5 text-center"></div>' +
               '</div>' +
-            '</div>').join('');
+            '</div>';
+    }
+
+    function pick(pid, keepCounts) {
+        const next = CATALOG.get(String(pid)) || null;
+        if (!keepCounts || !cur || !next || cur.id !== next.id) counts = new Map();
+        cur = next;
+        $id('picked').classList.toggle('hidden', !cur);
+        if (!cur) return refresh();
+        if (prod.value !== String(cur.id)) jQuery(prod).val(String(cur.id)).trigger('change.select2');
+        $id('pickedName').textContent = cur.name + (cur.brand ? ' (' + cur.brand + ')' : '');
+        $id('pickedUnit').innerHTML = 'Unité de stock : <strong>' + esc((cur.unit_name || cur.unit) + (cur.unit_name ? ' (' + cur.unit + ')' : '')) + '</strong>';
+        $id('pickedSummary').innerHTML = cur.summary
+            ? 'Conditionnements : <strong>' + cur.summary.split(' ; ').map(esc).join('</strong><br><strong>') + '</strong>'
+            : 'Aucun conditionnement : comptez en vrac.';
+        $id('cur').innerHTML = 'Stock actuel : <strong>' + esc(friendly(current(cur.id), cur.unit)) + '</strong>';
+        // Plusieurs marques : un titre par marque au-dessus de ses lignes
+        let html = '', lastVariant = null;
+        choices(cur).forEach(c => {
+            if (cur.variants > 1 && c.variant !== lastVariant) {
+                html += '<p class="pt-1 text-sm font-bold text-indigo-800"><i class="fa-solid fa-tag mr-1"></i>' + (c.bulk ? 'Reste ouvert' : esc(c.brand || 'Sans marque')) + '</p>';
+                lastVariant = c.variant;
+            }
+            html += rowHtml(c);
+        });
+        $id('packs').innerHTML = html;
         $id('packs').querySelectorAll('.pack-row').forEach(r => { const n = counts.get(r.dataset.pack); if (n) r.querySelector('.pack-n').value = n; });
         refresh();
     }
@@ -247,11 +263,13 @@
     function refresh() {
         if (!cur) { $id('addBtn').disabled = true; return; }
         const list = choices(cur);
-        let base = 0, bulkBase = 0;
+        let base = 0, plain = 0;              // plain : poids compté sans contenant (vrac, sac…)
+        const units = new Map();               // « bocaux » -> nombre
         $id('packs').querySelectorAll('.pack-row').forEach(r => {
             const c = list.find(x => x.id === r.dataset.pack), n = counts.get(c.id) || 0, b = n * c.f;
-            base += b; if (c.bulk) bulkBase += b;
-            const eq = equals(cur, b, c.bulk);
+            base += b;
+            const eq = equals(c, b);
+            if (n > 0) { if (eq.inner) units.set(eq.inner, (units.get(eq.inner) || 0) + eq.k); else plain += b; }
             r.classList.toggle('bg-emerald-50', n > 0); r.classList.toggle('border-emerald-300', n > 0);
             const box = r.querySelector('.pack-eq');
             box.className = 'pack-eq w-28 sm:w-32 rounded-xl px-2 py-1.5 text-center ' + (n > 0 ? 'bg-emerald-100' : 'bg-slate-50');
@@ -259,9 +277,9 @@
                 (eq.sub ? '<p class="text-xs ' + (n > 0 ? 'text-emerald-700' : 'text-slate-400') + '">' + esc(eq.sub) + '</p>' : '');
         });
         base = Math.round(base * 100) / 100;
-        const inner = innerOf(cur);
+        // « 63 bocaux = 25,20 kg » quand tout est compté en un seul type de contenant
         $id('total').textContent = base <= 0 ? '—'
-            : inner && bulkBase === 0 ? equals(cur, base, false).main + ' = ' + weight(base, cur.unit)
+            : units.size === 1 && plain === 0 ? nf.format([...units.values()][0]) + ' ' + [...units.keys()][0] + ' = ' + weight(base, cur.unit)
             : weight(base, cur.unit);
         $id('addBtn').disabled = base <= 0;
     }
@@ -284,7 +302,7 @@
         const p = CATALOG.get(String(pid)), c = choices(p).find(x => x.id === pack);
         if (!p || !c || n <= 0) return;
         const key = p.id + '|' + c.id;
-        const l = lines.get(key) || { pid: String(p.id), pack: c.id, name: c.name, f: c.f, n: 0, bulk: !!c.bulk };
+        const l = lines.get(key) || { pid: String(p.id), pack: c.id, name: c.brand && p.variants > 1 ? c.name + ' · ' + c.brand : c.name, f: c.f, n: 0, bulk: !!c.bulk };
         l.n = Math.round((l.n + n) * 1000) / 1000;
         lines.set(key, l);
         render(key);

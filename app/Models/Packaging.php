@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class Packaging extends Model
 {
-    protected $fillable = ['name', 'level', 'image', 'description'];
+    protected $fillable = ['name', 'level', 'type_id', 'image', 'description'];
 
     /** Listes proposées sur la fiche produit, dans cet ordre (les noms écrits à la main suivent). */
     public const OUTER_TYPES = ['Carton', 'Boîte', 'Caisse', 'Sac', 'Pack', 'Fardeau'];
@@ -31,7 +31,7 @@ class Packaging extends Model
     /** Nom court, sans la contenance : « Carton de 12 bouteilles de 1 L » → « Carton ». */
     public static function shortName(string $name): string
     {
-        return trim(preg_split('/\s+(?:de|d\'|\()\s*/u', trim($name))[0]) ?: trim($name);
+        return trim(preg_split('/\s+(?:de|d\'|\(|·)\s*/u', trim($name))[0]) ?: trim($name);
     }
 
     /** Pluriel simple du nom court : Bocal → bocaux, Boîte métallique → boîtes métalliques. */
@@ -55,6 +55,12 @@ class Packaging extends Model
         }
 
         return implode(' ', $words);
+    }
+
+    /** Type générique d'un emballage de variante : « Carton · Delicia » → « Carton ». */
+    public function type()
+    {
+        return $this->belongsTo(self::class, 'type_id');
     }
 
     public function products()

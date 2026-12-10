@@ -61,6 +61,17 @@ class ComplexRoyalProductSeederTest extends TestCase
             $table->foreignId('packaging_id')->constrained();
             $table->decimal('quantity', 10, 2);
             $table->string('barcode', 64)->nullable()->unique();
+            $table->unsignedBigInteger('variant_id')->nullable();
+            $table->string('level', 10)->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('product_variants', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('product_id')->constrained();
+            $table->string('brand', 100)->nullable();
+            $table->string('image')->nullable();
+            $table->unsignedSmallInteger('position')->default(0);
             $table->timestamps();
         });
 
