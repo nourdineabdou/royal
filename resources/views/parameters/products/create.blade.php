@@ -8,6 +8,6 @@
     'action'      => route('purchases.products.store'),
     'method'      => 'POST',
     'title'       => 'Nouveau produit',
-    'submitLabel' => 'Enregistrer',
+    'submitLabel' => 'Enregistrer le produit',
 ])
 @endsection
