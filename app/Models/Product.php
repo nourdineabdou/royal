@@ -30,7 +30,10 @@ class Product extends Model
     /** Seuil par défaut quand le produit n'a pas le sien : 3 emballages d'achat (3 sacs, 3 cartons…). */
     public const DEFAULT_MIN_PACKS = 3;
 
-    /** Seuil appliqué, en unité de base : celui de la fiche produit, sinon 3 × le plus grand emballage. */
+    /**
+     * Seuil appliqué, en unité de base : celui de la fiche produit (somme des seuils de ses
+     * variantes, tenue à jour à l'enregistrement), sinon 3 × le plus grand emballage.
+     */
     public function effectiveMinStock(): float
     {
         if ($this->min_stock !== null) {
@@ -219,6 +222,43 @@ class Product extends Model
         }
 
         return $this->levelsSummary($variants->first());
+    }
+
+    /**
+     * Seuils saisis par variante, exprimés dans l'emballage de la variante (carton, sinon contenant).
+     *
+     * @return \Illuminate\Support\Collection<int, array{variant: ProductVariant, pack: ?ProductPackaging, min: float, label: string}>
+     */
+    public function variantMinimums(): \Illuminate\Support\Collection
+    {
+        $u = $this->unit->symbol ?? '';
+
+        return $this->variantLevels()
+            ->filter(fn ($l) => $l['variant'] && $l['variant']->min_stock !== null && (float) $l['variant']->min_stock > 0)
+            ->map(function ($l) use ($u) {
+                $min = (float) $l['variant']->min_stock;
+                $pack = $l['outer'] ?? $l['inner'];
+                if ($pack && (float) $pack->quantity > 0) {
+                    $n = $min / (float) $pack->quantity;
+                    $label = \App\Support\Qty::num($n) . ' ' . Packaging::plural($pack->packaging->name ?? 'emballage', $n);
+                } else {
+                    $label = \App\Support\Qty::format($min, $u);
+                }
+
+                return ['variant' => $l['variant'], 'pack' => $pack, 'min' => $min, 'label' => $label];
+            })->values();
+    }
+
+    /** « Cartier : 3 cartons + Delicia : 2 cartons » quand le produit a plusieurs variantes. */
+    public function minDetail(): ?string
+    {
+        if ($this->variants->count() < 2) {
+            return null;
+        }
+        $mins = $this->variantMinimums();
+
+        return $mins->isEmpty() ? null
+            : $mins->map(fn ($m) => ($m['variant']->brand ?: 'Sans marque') . ' : ' . $m['label'])->implode(' + ');
     }
 
     /** @param array{outer: ?ProductPackaging, inner: ?ProductPackaging} $levels */

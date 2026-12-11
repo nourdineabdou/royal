@@ -87,7 +87,7 @@
                         </div>
                         <p class="text-xs text-slate-500 mt-0.5">
                             Stock : <strong>{{ Qty::format($a['total'] ?? ($stockOf[$p->id]['stock'] ?? 0), $u) }}</strong>
-                            · Seuil : {{ Qty::format($a['min'] ?? $p->effectiveMinStock(), $u) }}@if($a['min_default'] ?? $p->usesDefaultMinStock()) <span class="text-slate-400">(par défaut)</span>@endif
+                            · Seuil : {{ Qty::format($a['min'] ?? $p->effectiveMinStock(), $u) }}@if($a['min_default'] ?? $p->usesDefaultMinStock()) <span class="text-slate-400">(par défaut)</span>@elseif(!empty($a['min_label'])) <span class="text-slate-400">({{ $a['min_label'] }})</span>@endif
                             @if(($a['incoming'] ?? 0) > 0) · En commande : {{ Qty::format($a['incoming'], $u) }} @endif
                         </p>
                         <label class="inline-flex items-center gap-1 text-xs text-slate-400 mt-1 cursor-pointer">

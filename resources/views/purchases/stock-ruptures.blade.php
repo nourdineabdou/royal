@@ -76,7 +76,7 @@
                         </div>
                         <p class="text-xs text-slate-500 mt-0.5">
                             Stock : <strong class="{{ $a['level'] === 'rupture' ? 'text-red-600' : 'text-amber-700' }}">{{ Qty::format($a['total'], $unit) }}</strong>
-                            · Seuil : {{ Qty::format($a['min'], $unit) }}@if($a['min_default']) <span class="text-slate-400">({{ $a['min_label'] }})</span>@endif
+                            · Seuil : {{ Qty::format($a['min'], $unit) }}@if($a['min_label']) <span class="text-slate-400">({{ $a['min_label'] }})</span>@endif
                             @if($a['incoming'] > 0) · En commande : <strong>{{ Qty::format($a['incoming'], $unit) }}</strong> @endif
                         </p>
                     </div>

@@ -122,7 +122,8 @@ class ProductController extends Controller
         // « Carton · Delicia » s'affiche comme le type « Carton »
         $typeOf = fn (?ProductPackaging $pp) => $pp ? ($pp->packaging->type_id ?? $pp->packaging_id) : null;
 
-        $variants = $product ? $product->variantLevels()->map(function ($l) use ($shown, $typeOf) {
+        $displayFactor = Qty::displayUnit($base)['factor'];
+        $variants = $product ? $product->variantLevels()->map(function ($l) use ($shown, $typeOf, $displayFactor) {
             [$innerQty, $innerUnit] = $shown($l['inner']);
             [$outerQty, $outerUnit] = $shown($l['outer']);
             $outer = $l['outer'];
@@ -143,6 +144,8 @@ class ProductController extends Controller
                 'inner_quantity' => $innerQty,
                 'inner_unit'     => $innerUnit,
                 'inner_barcode'  => $inner?->barcode,
+                // Seuil saisi en cartons (sinon en contenants, sinon en kg / L / pièces)
+                'min_count'      => $this->minCount($l['variant']?->min_stock, $outer ?? $inner, $displayFactor),
             ];
         })->values()->all() : [];
 
@@ -176,7 +179,6 @@ class ProductController extends Controller
             'unit_id'                      => 'required|exists:units,id',
             'is_consumable'                => 'boolean',
             'sale_price'                   => 'nullable|numeric|min:0',
-            'min_stock_display'            => 'nullable|numeric|min:0|max:99999999',
 
             'variants'                     => 'required|array|min:1',
             'variants.*.id'                => 'nullable|integer',
@@ -195,11 +197,14 @@ class ProductController extends Controller
             'variants.*.outer_quantity'    => 'nullable|numeric|min:0.001',
             'variants.*.outer_unit'        => ['nullable', Rule::in($units)],
             'variants.*.outer_barcode'     => 'nullable|string|max:64',
+            'variants.*.min_count'         => 'nullable|numeric|min:0|max:99999999',
         ], [
             'product_category_id.required' => 'Choisissez une catégorie.',
             'variants.*.image.image'       => 'La photo doit être une image.',
             'variants.*.image.max'         => 'La photo est trop lourde (4 Mo maximum).',
             'variants.*.outer_count.min'   => 'Le conditionnement extérieur doit contenir au moins 1 contenant.',
+            'variants.*.min_count.numeric' => 'Le seuil d\'alerte doit être un nombre.',
+            'variants.*.min_count.min'     => 'Le seuil d\'alerte ne peut pas être négatif.',
         ]);
 
         // ── Contrôles par variante, avec des messages « Variante 2 : … » ──
@@ -254,12 +259,18 @@ class ProductController extends Controller
                 continue;
             }
             $innerBase = $hasInner ? Qty::toBase($v['inner_quantity'], $v['inner_unit'], $base) : null;
+            $outerBase = !$hasOuter ? null
+                : ($hasInner ? round((float) $v['outer_count'] * $innerBase, 2) : Qty::toBase($v['outer_quantity'], $v['outer_unit'], $base));
+            // Seuil saisi dans l'emballage de la variante : carton, sinon contenant, sinon kg / L / pièces
+            $per = $outerBase ?? $innerBase ?? Qty::displayUnit($base)['factor'];
+            $min = isset($v['min_count']) && $v['min_count'] !== '' ? round((float) $v['min_count'] * $per, 2) : null;
             $rows[$i] = [
                 'brand' => $brand,
+                'min'   => $min,
                 'inner' => $hasInner ? ['type' => $v['inner_type'], 'other' => $v['inner_other'] ?? null, 'pp' => $v['inner_pp'] ?? null,
                     'quantity' => $innerBase, 'unit' => strtolower($v['inner_unit']), 'barcode' => $codes["$key.inner_barcode"] ?? null] : null,
                 'outer' => $hasOuter ? ['type' => $v['outer_type'], 'other' => $v['outer_other'] ?? null, 'pp' => $v['outer_pp'] ?? null,
-                    'quantity' => $hasInner ? round((float) $v['outer_count'] * $innerBase, 2) : Qty::toBase($v['outer_quantity'], $v['outer_unit'], $base),
+                    'quantity' => $outerBase,
                     'unit' => strtolower($hasInner ? $v['inner_unit'] : $v['outer_unit']), 'barcode' => $codes["$key.outer_barcode"] ?? null] : null,
             ];
         }
@@ -276,7 +287,8 @@ class ProductController extends Controller
             'is_bulk'             => $product?->is_bulk ?? false,
             'is_consumable'       => $request->boolean('is_consumable'),
             'sale_price'          => $request->boolean('is_consumable') ? ($data['sale_price'] ?? null) : null,
-            'min_stock'           => $this->minStockFromDisplay($data['min_stock_display'] ?? null, (int) $data['unit_id']),
+            // Stock commun au produit : son seuil est la somme des seuils de ses variantes
+            'min_stock'           => $this->sumMinimums($rows),
         ];
 
         return DB::transaction(function () use ($product, $fields, $variants, $files, $rows) {
@@ -309,7 +321,7 @@ class ProductController extends Controller
         $saved = [];
         foreach ($variants as $i => $v) {
             $variant = $product->variants->firstWhere('id', (int) ($v['id'] ?? 0)) ?? new ProductVariant(['product_id' => $product->id]);
-            $variant->fill(['brand' => $rows[$i]['brand'] ?: null, 'position' => $i]);
+            $variant->fill(['brand' => $rows[$i]['brand'] ?: null, 'position' => $i, 'min_stock' => $rows[$i]['min']]);
             $file = $files[$i]['image'] ?? null;
             if ($file) {
                 if ($variant->image) {
@@ -399,15 +411,23 @@ class ProductController extends Controller
         return $packaging;
     }
 
-    /** Seuil saisi en kg / L (produits en g / mL) ou dans l'unité du produit → unité de base. */
-    private function minStockFromDisplay($value, int $unitId): ?float
+    /** Seuil du produit : somme des seuils saisis dans ses variantes (null si aucun). */
+    private function sumMinimums(array $rows): ?float
     {
-        if ($value === null || $value === '') {
+        $mins = array_filter(array_column($rows, 'min'), fn ($m) => $m !== null);
+
+        return $mins ? round(array_sum($mins), 2) : null;
+    }
+
+    /** Seuil (unité de base) exprimé en nombre d'emballages de la variante, ou en kg / L / pièces. */
+    private function minCount($min, ?ProductPackaging $pack, int $displayFactor): ?float
+    {
+        if ($min === null) {
             return null;
         }
-        $factor = Qty::displayUnit(Unit::find($unitId)?->symbol)['factor'];
+        $per = $pack && (float) $pack->quantity > 0 ? (float) $pack->quantity : $displayFactor;
 
-        return round((float) $value * $factor, 2);
+        return round((float) $min / $per, 3);
     }
 
     /**

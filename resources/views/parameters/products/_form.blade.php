@@ -2,7 +2,8 @@
     Fiche produit (création et modification), lisible sur téléphone, tablette et ordinateur.
     Un produit peut exister en plusieurs variantes par marque (Cartier, Delicia…) : chacune a son
     conditionnement extérieur (carton…), son contenant unitaire (bocal…) et leurs codes-barres.
-    Le stock reste commun au produit, dans son unité de stock.
+    Le stock reste commun au produit, dans son unité de stock ; chaque variante a son seuil d'alerte,
+    et le seuil du produit est leur somme.
     Variables : $product (null en création), $units, $categories, $outerTypes, $innerTypes, $variants,
                 $action, $method, $title, $submitLabel.
 --}}
@@ -16,15 +17,13 @@
     $baseSymbol = $currentUnit->symbol ?? '';
     $unitChoices = \App\Support\Qty::inputUnits($baseSymbol);
     $defaultUnit = strtolower($baseSymbol);
-    $minValue = old('min_stock_display', $product && $product->min_stock !== null
-        ? round($product->min_stock / \App\Support\Qty::displayUnit($product->unit->symbol ?? '')['factor'], 3) : '');
 
     // Après une erreur : on réaffiche ce qui a été saisi (sans les photos)
     $rows = old('variants') !== null ? array_values(old('variants')) : $variants;
     $shared = compact('outerTypes', 'innerTypes', 'unitChoices', 'defaultUnit', 'OTHER');
     $heroImg = $variants[0]['image_url'] ?? null;
     // Informations générales : ouvertes en création ou en cas d'erreur, repliables ensuite
-    $infoOpen = !$product || $errors->hasAny(['name', 'product_category_id', 'unit_id', 'min_stock_display', 'sale_price']);
+    $infoOpen = !$product || $errors->hasAny(['name', 'product_category_id', 'unit_id', 'sale_price']);
 @endphp
 
 <div class="max-w-7xl mx-auto pb-28 md:pb-6 space-y-3 sm:space-y-4">
@@ -94,16 +93,7 @@
                         </select>
                     </div>
                 </div>
-                <div class="grid grid-cols-1 md:grid-cols-3 gap-4 md:items-end">
-                    <div>
-                        <label for="min_stock_display" class="{{ $label }}">Seuil minimum <span class="font-normal text-gray-400">(alerte d'achat)</span></label>
-                        <div class="flex items-center gap-2">
-                            <input type="number" step="any" min="0" id="min_stock_display" name="min_stock_display" inputmode="decimal"
-                                   value="{{ $minValue }}" placeholder="vide = {{ $product ? $product->defaultMinLabel() : '3 cartons' }}"
-                                   class="{{ $input }} @error('min_stock_display') border-red-500 @enderror">
-                            <span id="min_stock_unit" class="text-base font-semibold text-gray-600 whitespace-nowrap"></span>
-                        </div>
-                    </div>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4 md:items-end">
                     <label class="flex items-center gap-3 rounded-xl bg-amber-50 border border-amber-200 px-3 py-2.5 font-semibold text-gray-800 cursor-pointer">
                         <input type="checkbox" id="is_consumable" name="is_consumable" value="1" @checked(old('is_consumable', $product->is_consumable ?? false))
                                class="w-5 h-5 rounded border-gray-300 text-amber-600 focus:ring-amber-500">
@@ -147,6 +137,8 @@
                     <p class="py-2.5 md:px-4 xl:px-8 md:whitespace-nowrap text-slate-700 border-x md:border-x-0 border-slate-100"><i class="fas fa-box text-slate-500 block md:inline text-lg md:text-base md:mr-2"></i><strong id="sumUnits" class="text-lg md:text-xl text-slate-900"></strong> <span id="sumUnitsLbl" class="text-sm"></span></p>
                     <p class="py-2.5 md:px-4 xl:px-8 md:whitespace-nowrap text-slate-700"><i class="fas fa-weight-hanging text-slate-500 block md:inline text-lg md:text-base md:mr-2"></i><strong id="sumTotal" class="text-lg md:text-xl text-slate-900"></strong> <span class="hidden md:inline text-sm">(total)</span></p>
                 </div>
+                {{-- Seuil du produit = somme des seuils des variantes --}}
+                <p id="sumMin" class="border-t border-slate-100 bg-amber-50/60 px-4 py-2.5 text-sm text-slate-700"></p>
             </div>
         </section>
 
@@ -233,8 +225,6 @@
             opts.forEach(u => sel.add(new Option(unitLabel(u), u)));
             if (opts.includes(cur)) sel.value = cur;
         });
-        const low = unitSymbol().toLowerCase();
-        $id('min_stock_unit').textContent = ({ g: 'kg', ml: 'L' })[low] || unitSymbol();
     }
 
     function refreshCard(card) {
@@ -289,12 +279,28 @@
         sumLine('.v-sum-inner', hasInner ? esc(cap(plural(inn, 1))) + ' : <strong>' + esc(innerTxt) + '</strong>' : '<span class="text-slate-400">En vrac</span>');
         sumLine('.v-sum-icode', 'Code produit : ' + (hasInner && code('inner') ? '<strong class="font-mono">' + esc(code('inner')) + '</strong>' : '<span class="text-slate-400">—</span>'));
         sumLine('.v-sum-ocode', 'Code carton : ' + (hasOuter && code('outer') ? '<strong class="font-mono">' + esc(code('outer')) + '</strong>' : '<span class="text-slate-400">—</span>'));
+
+        // Seuil d'alerte : en cartons, sinon en contenants, sinon en kg / L / pièces
+        const low = unitSymbol().toLowerCase(), big = { g: 'kg', ml: 'L' }[low];
+        const packName = hasOuter ? on : hasInner ? inn : '';
+        const per = packName ? total : (big ? 1000 : 1);
+        const minIn = card.querySelector('.v-min'), filled = minIn.value.trim() !== '', mc = num(minIn.value);
+        const minUnit = packName ? plural(packName, filled ? mc : 2) : (big || unitSymbol() || 'unités');
+        card.querySelector('.v-min-unit').textContent = minUnit;
+        res.min = filled && per ? mc * per : 0;
+        res.minTxt = filled ? fr(mc, 0) + ' ' + minUnit : '';
+        const help = card.querySelector('.v-min-help');
+        if (!filled) help.innerHTML = '<span class="text-slate-500">Vide : pas de seuil pour cette marque.</span>';
+        else if (!per) help.innerHTML = '<span class="text-amber-700">Indiquez d\'abord la contenance.</span>';
+        else help.innerHTML = packName ? '= <strong>' + pretty(res.min) + '</strong>. Alerte quand il en reste moins.' : 'Alerte quand il en reste moins.';
+        sumLine('.v-sum-min', 'Seuil : ' + (filled ? '<strong>' + esc(res.minTxt) + '</strong>' + (packName && per ? ' (' + pretty(res.min) + ')' : '') : '<span class="text-slate-400">—</span>'));
         return res;
     }
 
     function refresh() {
         const all = cards();
-        let totalBase = 0, inner = 0, outers = 0;
+        let totalBase = 0, inner = 0, outers = 0, minTotal = 0;
+        const minParts = [];
         const innerNames = new Set();
         all.forEach((card, k) => {
             card.querySelector('.variant-num').textContent = k + 1;
@@ -304,7 +310,14 @@
             const r = refreshCard(card);
             totalBase += r.outerBase; inner += r.innerCount; outers += r.outers;
             if (r.innerName) innerNames.add(plural(r.innerName, 2));
+            minTotal += r.min;
+            if (r.minTxt) minParts.push((brand.value.trim() || 'Variante ' + (k + 1)) + ' : ' + r.minTxt);
         });
+        $id('sumMin').innerHTML = '<i class="fas fa-bell text-amber-600 mr-1.5"></i>' + (minParts.length
+            ? 'Seuil d\'alerte du produit : <strong>' + pretty(minTotal) + '</strong>'
+              + (all.length > 1 ? ' <span class="text-slate-500">(' + esc(minParts.join(' + ')) + ')</span>' : '')
+              + '. L\'alerte d\'achat part quand le stock total passe sous ce seuil.'
+            : 'Aucun seuil saisi : l\'alerte d\'achat part par défaut à 3 emballages d\'achat.');
         const n = all.length;
         $id('variantCount').textContent = '(' + n + ')';
         $id('sumVariants').textContent = n;

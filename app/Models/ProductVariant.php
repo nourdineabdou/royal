@@ -7,11 +7,14 @@ use Illuminate\Support\Collection;
 
 /**
  * Variante d'un produit par marque (Cartier, Delicia…) : son conditionnement extérieur,
- * son contenant unitaire et leurs codes-barres. Le stock est commun au produit.
+ * son contenant unitaire, leurs codes-barres et son seuil d'alerte.
+ * Le stock est commun au produit, dont le seuil est la somme de ceux de ses variantes.
  */
 class ProductVariant extends Model
 {
-    protected $fillable = ['product_id', 'brand', 'image', 'position'];
+    protected $fillable = ['product_id', 'brand', 'image', 'position', 'min_stock'];
+
+    protected $casts = ['min_stock' => 'decimal:2'];
 
     public function product()
     {

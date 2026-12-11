@@ -42,7 +42,7 @@ class StockAlertService
             ->map(fn ($q) => (float) $q);
         $incoming = $this->incoming();
 
-        return Product::with(['unit', 'productPackagings.packaging'])
+        return Product::with(['unit', 'variants', 'productPackagings.packaging'])
             ->orderBy('name')->get()
             ->map(function (Product $p) use ($totals, $incoming) {
                 $total = $totals[$p->id] ?? 0.0;
@@ -67,7 +67,7 @@ class StockAlertService
                     'total'           => $total,
                     'min'             => $min,
                     'min_default'     => $p->usesDefaultMinStock(),
-                    'min_label'       => $p->usesDefaultMinStock() ? $p->defaultMinLabel() . ' (par défaut)' : null,
+                    'min_label'       => $p->usesDefaultMinStock() ? $p->defaultMinLabel() . ' (par défaut)' : $p->minDetail(),
                     'incoming'        => $in,
                     'level'           => $level,
                     'needs_order'     => $needs && $qty > 0,
@@ -156,11 +156,36 @@ class StockAlertService
         return $src;
     }
 
-    /** Remonter à 2 × le seuil, arrondi au plus grand emballage. */
+    /**
+     * Remonter à 2 × le seuil, arrondi au plus grand emballage.
+     * Plusieurs marques avec leur seuil : réparti entre elles selon leur seuil,
+     * ex : « 4 × Carton (Cartier) + 2 × Carton (Delicia) ».
+     */
     private function suggest(Product $p, float $available, float $min): array
     {
         $unit = $p->unit->symbol ?? '';
         $need = max($min * 2 - $available, $min);
+
+        $mins = $p->variants->count() > 1 ? $p->variantMinimums() : collect();
+        if ($mins->count() > 1) {
+            $sum = $mins->sum('min');
+            $qty = 0.0;
+            $parts = [];
+            foreach ($mins as $m) {
+                $share = $need * $m['min'] / $sum;
+                $brand = $m['variant']->brand ?: 'Sans marque';
+                if ($m['pack'] && (float) $m['pack']->quantity > 0) {
+                    $n = (int) ceil($share / (float) $m['pack']->quantity);
+                    $qty += $n * (float) $m['pack']->quantity;
+                    $parts[] = $n . ' × ' . \App\Models\Packaging::shortName($m['pack']->packaging->name ?? 'emballage') . ' (' . $brand . ')';
+                } else {
+                    $qty += round($share, 2);
+                    $parts[] = Qty::format($share, $unit) . ' (' . $brand . ')';
+                }
+            }
+
+            return [$qty, implode(' + ', $parts) . ' — ' . Qty::format($qty, $unit)];
+        }
         $pack = $p->productPackagings->sortByDesc(fn ($pp) => (float) $pp->quantity)->first();
 
         if ($pack && (float) $pack->quantity > 0) {

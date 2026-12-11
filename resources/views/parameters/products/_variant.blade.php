@@ -1,7 +1,8 @@
 {{--
     Une variante par marque.
     Téléphone : en-tête (photo, marque, « Variante n »), résumé lisible, crayon pour ouvrir les champs.
-    Tablette / ordinateur : une ligne — marque | carton | contenant | calcul | actions — champs toujours visibles.
+    Tablette / ordinateur : une ligne — marque | carton | contenant | calcul | actions — champs toujours visibles,
+    puis le seuil d'alerte de la variante (saisi en cartons, sinon en contenants, sinon en kg / L / pièces).
     Variables : $i (index ou « __I__ » pour le modèle), $v (données), $outerTypes, $innerTypes, $unitChoices, $defaultUnit, $OTHER.
 --}}
 @php
@@ -49,6 +50,7 @@
                     <div class="flex items-center gap-2 px-2.5 py-1.5"><i class="fas fa-jar w-4 text-slate-500"></i><span class="v-sum-inner truncate"></span></div>
                     <div class="flex items-center gap-2 px-2.5 py-1.5"><i class="fas fa-barcode w-4 text-slate-500"></i><span class="v-sum-icode truncate"></span></div>
                     <div class="flex items-center gap-2 px-2.5 py-1.5"><i class="fas fa-barcode w-4 text-slate-500"></i><span class="v-sum-ocode truncate"></span></div>
+                    <div class="flex items-center gap-2 px-2.5 py-1.5 bg-amber-50/60"><i class="fas fa-bell w-4 text-amber-600"></i><span class="v-sum-min truncate"></span></div>
                 </dl>
                 <div class="flex flex-col gap-2">
                     <button type="button" class="v-edit-btn w-10 h-10 rounded-lg border border-indigo-200 text-indigo-600 hover:bg-indigo-50" title="Modifier"><i class="fas fa-pen"></i></button>
@@ -141,6 +143,19 @@
         <div class="hidden xl:flex xl:flex-col items-center justify-center gap-2">
             <button type="button" class="v-focus-btn w-10 h-10 rounded-lg border border-indigo-200 text-indigo-600 hover:bg-indigo-50" title="Modifier la marque"><i class="fas fa-pen"></i></button>
             <button type="button" class="variant-remove w-10 h-10 rounded-lg border border-red-200 text-red-600 hover:bg-red-50" title="Supprimer cette variante"><i class="fas fa-trash"></i></button>
+        </div>
+
+        {{-- ── Seuil d'alerte de cette variante ── --}}
+        <div class="v-field max-md:hidden md:col-span-2 xl:col-span-5 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-2">
+            <label for="min-{{ $i }}" class="text-sm font-bold text-slate-800 whitespace-nowrap">
+                <i class="fas fa-bell text-amber-600 mr-1.5"></i>Seuil d'alerte <span class="font-normal text-slate-500">(achat)</span>
+            </label>
+            <div class="flex items-stretch border {{ $err('min_count') }} rounded-lg bg-white overflow-hidden focus-within:ring-2 focus-within:ring-indigo-500 w-full sm:w-56">
+                <input type="number" step="any" min="0" id="min-{{ $i }}" name="{{ $nm('min_count') }}" inputmode="decimal" placeholder="Ex : 3"
+                       value="{{ $f('min_count') }}" class="v-min w-full min-w-0 px-2.5 py-2 text-sm sm:text-base focus:outline-none">
+                <span class="v-min-unit flex items-center bg-slate-50 px-2.5 text-sm font-semibold text-slate-600 whitespace-nowrap border-l border-gray-200"></span>
+            </div>
+            <p class="v-min-help text-sm text-slate-600 min-w-0"></p>
         </div>
 
         {{-- Téléphone, en modification : refermer --}}
