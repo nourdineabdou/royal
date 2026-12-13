@@ -81,11 +81,52 @@ class ProductController extends Controller
         return redirect()->route('purchases.products.edit', $product)->with('success', 'Modifications enregistrées.');
     }
 
+    /** Où un produit peut déjà servir : tant qu'il y figure, on ne le supprime pas (historique). */
+    private const USED_IN = [
+        'stock_movements'        => 'mouvements de stock',
+        'purchase_request_items' => 'demandes d\'achat',
+        'purchase_order_items'   => 'bons de commande',
+        'goods_receipt_items'    => 'réceptions',
+        'supplier_return_items'  => 'retours fournisseur',
+        'kitchen_request_items'  => 'demandes des cuisines',
+        'recipe_items'           => 'recettes',
+        'wastes'                 => 'pertes',
+        'event_stock_usages'     => 'événements',
+    ];
+
     public function destroy(Product $product)
     {
         $this->perm('products.delete');
-        $product->delete();
-        return redirect()->route('purchases.products.index')->with('success', 'Produit supprimé avec succès!');
+
+        $used = [];
+        foreach (self::USED_IN as $table => $label) {
+            if (\Illuminate\Support\Facades\Schema::hasTable($table) && DB::table($table)->where('product_id', $product->id)->exists()) {
+                $used[] = $label;
+            }
+        }
+        $inStock = (float) $product->stockItems()->sum('quantity');
+        if ($inStock != 0) {
+            array_unshift($used, 'stock (' . Qty::format($inStock, $product->unit->symbol ?? '') . ')');
+        }
+        if ($used) {
+            return redirect()->route('purchases.products.index')->with('error',
+                '« ' . $product->name . ' » ne peut pas être supprimé : il est utilisé dans ' . implode(', ', $used) . '. Modifiez-le plutôt.');
+        }
+
+        DB::transaction(function () use ($product) {
+            $product->load('variants');
+            foreach ($product->variants as $variant) {
+                if ($variant->image) {
+                    Storage::disk('public')->delete($variant->image);
+                }
+            }
+            $product->stockItems()->delete();          // lignes à 0
+            $product->productPackagings()->delete();
+            $product->variants()->delete();
+            $product->delete();
+        });
+
+        return redirect()->route('purchases.products.index')->with('success', 'Produit « ' . $product->name . ' » supprimé.');
     }
 
     public function show(Product $product)

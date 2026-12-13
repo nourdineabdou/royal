@@ -160,6 +160,11 @@
                 <i class="fa-solid fa-cube w-4 text-center"></i> Emballages
             </a>
             @endcan
+            @can('stock.view')
+            <a href="{{ route('stock.index') }}" class="sidebar-link text-orange-50">
+                <i class="fa-solid fa-warehouse w-4 text-center"></i> Stock
+            </a>
+            @endcan
             @can('purchases.stock-ruptures.view')
             <a href="{{ route('purchases.stock-ruptures') }}"
                class="sidebar-link {{ request()->routeIs('purchases.stock-ruptures') ? 'active' : 'text-orange-50' }}">
@@ -217,6 +222,7 @@
   'purchases.packagings.index' => 'packagings.view',
   'purchases.stock-ruptures' => 'purchases.stock-ruptures.view',
   'purchases.deliveries' => 'purchases.orders.receipt',
+  'stock.index' => 'stock.view',
 ); @endphp
         <nav class="md:hidden bg-orange-600 text-white flex gap-1 overflow-x-auto px-2 py-2 text-xs font-medium whitespace-nowrap">
             @foreach([
@@ -228,6 +234,7 @@
                 ['purchases.products.index', 'purchases.products.*',       'fa-box',                   'Produits'],
                 ['purchases.units.index',    'purchases.units.*',          'fa-ruler',                 'Unités'],
                 ['purchases.packagings.index','purchases.packagings.*',    'fa-cube',                  'Emballages'],
+                ['stock.index',              'stock.*',                  'fa-warehouse',             'Stock'],
                 ['purchases.stock-ruptures', 'purchases.stock-ruptures',   'fa-triangle-exclamation',  'Ruptures'],
                 ['purchases.guide',          'purchases.guide',            'fa-book-open',             'Guide'],
             ] as [$r, $pattern, $icon, $label])

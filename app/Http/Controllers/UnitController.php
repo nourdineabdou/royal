@@ -37,7 +37,7 @@ class UnitController extends Controller
 
         Unit::create($validated);
 
-        return redirect()->route('units.index')->with('success', 'Unité créée avec succès!');
+        return redirect()->route('purchases.units.index')->with('success', 'Unité créée avec succès!');
     }
 
     public function edit(Unit $unit)
@@ -56,7 +56,7 @@ class UnitController extends Controller
 
         $unit->update($validated);
 
-        return redirect()->route('units.index')->with('success', 'Unité mise à jour avec succès!');
+        return redirect()->route('purchases.units.index')->with('success', 'Unité mise à jour avec succès!');
     }
 
     public function destroy(Unit $unit)
@@ -64,10 +64,10 @@ class UnitController extends Controller
         $this->perm('units.delete');
         // Vérifier si l'unité est utilisée
         if ($unit->products()->count() > 0) {
-            return redirect()->route('units.index')->with('error', 'Cette unité est utilisée par ' . $unit->products()->count() . ' produit(s)!');
+            return redirect()->route('purchases.units.index')->with('error', 'Cette unité est utilisée par ' . $unit->products()->count() . ' produit(s)!');
         }
 
         $unit->delete();
-        return redirect()->route('units.index')->with('success', 'Unité supprimée avec succès!');
+        return redirect()->route('purchases.units.index')->with('success', 'Unité supprimée avec succès!');
     }
 }

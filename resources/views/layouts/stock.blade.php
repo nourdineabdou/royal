@@ -103,10 +103,12 @@
                 <i class="fa-solid fa-arrows-rotate"></i> Tous les mouvements
             </a>
             @endcan
+            @can('stock.transfer')
             <a href="{{ route('stock.transfer') }}"
                class="sidebar-link {{ request()->routeIs('stock.transfer') ? 'active' : '' }}">
                 <i class="fa-solid fa-right-left"></i> Transfert de stock
             </a>
+            @endcan
             @canany(['stock.movements.all', 'kitchen.requests.approve'])
             <a href="{{ route('stock.site-consumption') }}"
                class="sidebar-link {{ request()->routeIs('stock.site-consumption') ? 'active' : '' }}">
@@ -228,6 +230,7 @@
             @endphp
             @foreach($mobileLinks as [$r, $icon, $label])
                 @continue($r === 'stock.all-movements' && !auth()->user()?->can('stock.movements.all'))
+                @continue($r === 'stock.transfer' && !auth()->user()?->can('stock.transfer'))
                 <a href="{{ route($r) }}"
                    class="flex items-center gap-1.5 px-3 py-2 rounded-lg {{ request()->routeIs($r) ? 'bg-white text-emerald-700' : 'hover:bg-white/20' }}">
                     <i class="fa-solid {{ $icon }}"></i> {{ $label }}
