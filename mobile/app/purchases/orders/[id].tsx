@@ -24,7 +24,7 @@ export default function OrderDetail() {
   }, [id]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
-  const act = (action: 'confirm' | 'cancel', question: string) => Alert.alert(question, undefined, [
+  const act = (action: 'confirm' | 'cancel' | 'validate-invoice', question: string) => Alert.alert(question, undefined, [
     { text: 'Non', style: 'cancel' },
     {
       text: 'Oui', style: action === 'cancel' ? 'destructive' : 'default', onPress: async () => {
@@ -48,7 +48,7 @@ export default function OrderDetail() {
   }
 
   const [fg, bg] = PO_COLORS[po.status] ?? PO_COLORS.pending;
-  const hasActions = po.actions.confirm || po.actions.cancel || po.actions.receive;
+  const hasActions = po.actions.confirm || po.actions.cancel || po.actions.receive || po.actions.validate_invoice;
 
   return (
     <>
@@ -114,6 +114,10 @@ export default function OrderDetail() {
             {po.actions.receive && (
               <Button title="Réceptionner" icon="cube" variant="success" big style={{ flex: 1 }}
                 onPress={() => router.push({ pathname: '/purchases/receive', params: { order: String(po.id) } })} />
+            )}
+            {po.actions.validate_invoice && (
+              <Button title="Valider la facture" icon="document-text" big style={{ flex: 1 }} loading={busy === 'validate-invoice'}
+                onPress={() => act('validate-invoice', `Valider la facture de ${money(po.total)} ? Le paiement pourra ensuite être enregistré.`)} />
             )}
           </BottomBar>
         )}

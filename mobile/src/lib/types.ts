@@ -100,7 +100,7 @@ export type PoDetail = PoSummary & {
   remaining_amount: number; paid_amount: number; invoice_validated: boolean; missing_prices: boolean;
   lines: { id: number; product: string; qty_label: string; base_label: string | null; received_label: string | null; done: boolean; price: number | null; total: number | null }[];
   receipts: { id: number; reference: string; stock: string | null; by: string | null; date: string | null; bl: string | null; lines: string[] }[];
-  actions: { confirm: boolean; cancel: boolean; receive: boolean };
+  actions: { confirm: boolean; cancel: boolean; receive: boolean; validate_invoice: boolean };
 };
 
 export type ReceiptSummary = {
@@ -140,3 +140,40 @@ export type RuptureAlert = {
 };
 
 export type Paged<T> = { data: T[]; next_page: number | null; counts: Record<string, number> };
+
+// ─── Comptabilité ─────────────────────────────────────────────────────────
+export type AccountingOverview = {
+  books: boolean; expenses_month: number | null; invoices_to_check: number | null; invoices_to_pay: number | null;
+  amount_to_pay: number | null; supplier_debt: number | null; registers_open: number; registers_to_validate: number;
+};
+
+export type InvoiceState = 'paid' | 'to_pay' | 'to_check' | 'waiting';
+
+export type InvoiceSummary = {
+  id: number; reference: string; supplier: string | null; status_label: string; state: InvoiceState; state_label: string;
+  total: number; paid: number; remaining: number; date: string | null;
+};
+
+export type InvoiceDetail = InvoiceSummary & {
+  validated_by: string | null; validated_at: string | null; blocker: string | null;
+  lines: { product: string; qty_label: string; received: string | null; price: number | null; total: number | null }[];
+  payments: { id: number; amount: number; type: string | null; date: string | null }[];
+  payment_types: Option[];
+  actions: { validate: boolean; pay: boolean };
+};
+
+export type SupplierBalance = { id: number; name: string; phone: string | null; orders: number; invoiced: number; paid: number; due: number };
+
+export type ExpenseItem = { id: number; type: string | null; amount: number; method: string | null; date: string | null; notes: string | null; by: string | null };
+export type ExpenseType = { id: number; name: string; is_fixed_amount: boolean; fixed_amount: string | number | null };
+export type ExpensesPage = { month_total: number; types: ExpenseType[]; payment_types: Option[]; data: ExpenseItem[]; next_page: number | null };
+
+export type RegisterStatus = 'open' | 'closed' | 'validated';
+export type RegisterSummary = {
+  id: number; label: string; module: string | null; shift: string | null; cashier: string | null; status: RegisterStatus; status_label: string;
+  opened_at: string | null; closed_at: string | null; validated_by: string | null; opening_balance: number; closing_balance: number | null; collected: number;
+};
+export type RegisterDetail = RegisterSummary & {
+  by_type: { name: string; count: number; total: number }[]; expected: number; difference: number | null;
+  declared_excess: number | null; note: string | null; actions: { validate: boolean };
+};
