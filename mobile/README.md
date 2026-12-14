@@ -24,7 +24,13 @@ Elle utilise l'API Laravel du projet (`/api`, voir `routes/api.php`) avec les m�
   - demandes d'achat : nouvelle demande (scan ou recherche), approbation (acheteur), validation (responsable des achats), refus avec motif ;
   - ruptures : produits sous le seuil, sélection → demande d'achat pré-remplie avec les quantités conseillées ;
   - restent sur le site : création des bons de commande, devis, prix, paiements, fournisseurs.
-- Comptabilité : écran d'attente avec lien vers le site (écrans natifs à la prochaine étape).
+- **Comptabilité** (mêmes règles que le site) :
+  - accueil : à payer aux fournisseurs, dette totale, dépenses du mois, caisses ouvertes / à valider ;
+  - factures fournisseurs : contrôle (bloqué si des prix manquent), paiements partiels ou complets avec moyen de paiement ;
+  - soldes fournisseurs (appel direct du fournisseur) ;
+  - dépenses : liste et nouvelle dépense (type, montant, moyen, date) ;
+  - caisses : encaissements par moyen de paiement, écart, validation d'une caisse fermée.
+- Le responsable des achats peut aussi valider une facture depuis le détail d'une commande.
 
 ## Lancer en test sur un téléphone
 

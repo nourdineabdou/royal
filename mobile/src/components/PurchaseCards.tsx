@@ -2,7 +2,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { fmtDate } from '@/lib/format';
 import { colors, radius } from '@/lib/theme';
-import type { InvoiceState, PoStatus, PoSummary, PrStatus, PrSummary, ReceiptSummary } from '@/lib/types';
+import type { InvoiceState, RegisterStatus, PoStatus, PoSummary, PrStatus, PrSummary, ReceiptSummary } from '@/lib/types';
 import { Badge } from './ui';
 
 export const PO_COLORS: Record<PoStatus, [string, string]> = {
@@ -97,4 +97,10 @@ export const INVOICE_COLORS: Record<InvoiceState, [string, string]> = {
   to_pay: ['#B91C1C', '#FEE2E2'],
   paid: ['#047857', '#D1FAE5'],
   waiting: ['#475569', '#F1F5F9'],
+};
+
+export const REGISTER_COLORS: Record<RegisterStatus, [string, string]> = {
+  open: ['#1D4ED8', '#DBEAFE'],
+  closed: ['#B45309', '#FEF3C7'],
+  validated: ['#047857', '#D1FAE5'],
 };
