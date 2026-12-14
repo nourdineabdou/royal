@@ -14,7 +14,7 @@ class MobileModules
     /** clé => [titre, icône (Ionicons), couleur, permissions (une suffit), disponible sur mobile] */
     public const ALL = [
         'stock'      => ['Stock',          'cube',             '#059669', ['stock.view', 'stock.products.adjust'], true],
-        'purchases'  => ['Achats',         'cart',             '#ea580c', ['purchases.dashboard', 'purchases.requests.view', 'purchases.orders.view', 'purchases.orders.receipt', 'products.view'], true],
+        'purchases'  => ['Achats',         'cart',             '#ea580c', ['purchases.dashboard', 'purchases.requests.view', 'purchases.orders.view', 'purchases.orders.receipt', 'products.view', 'units.view', 'packagings.view'], true],
         'accounting' => ['Comptabilité',   'calculator',       '#2563eb', ['accounting.view', 'pos.accounting.view'], true],
         'kitchen'    => ['Sortie cuisine', 'restaurant',       '#dc2626', ['kitchen.requests.create', 'kitchen.requests.validate', 'kitchen.requests.prepare', 'kitchen.requests.approve'], true],
         'pos'        => ['Restaurant',     'fast-food',        '#64748b', ['pos.view'], false],
@@ -47,7 +47,9 @@ class MobileModules
     {
         $perms = [
             'stock.view', 'stock.movements.view', 'stock.movements.all', 'stock.transfer', 'stock.products.adjust',
-            'products.view', 'products.create', 'products.edit',
+            'products.view', 'products.create', 'products.edit', 'products.delete', 'categories.create',
+            'units.view', 'units.create', 'units.edit', 'units.delete',
+            'packagings.view', 'packagings.create', 'packagings.edit', 'packagings.delete',
             'purchases.dashboard', 'purchases.requests.view', 'purchases.requests.create', 'purchases.requests.approve',
             'purchases.requests.validate', 'purchases.orders.view', 'purchases.orders.create', 'purchases.orders.confirm', 'purchases.orders.cancel',
             'purchases.orders.receipt', 'purchases.stock-ruptures.view', 'purchases.suppliers.view',

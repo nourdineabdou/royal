@@ -27,7 +27,7 @@ class PurchaseController extends Controller
     public function overview()
     {
         $u = auth()->user();
-        abort_unless($u->canAny(['purchases.dashboard', 'purchases.requests.view', 'purchases.orders.view', 'purchases.orders.receipt']), 403, 'Accès aux achats non autorisé.');
+        abort_unless($u->canAny(['purchases.dashboard', 'purchases.requests.view', 'purchases.orders.view', 'purchases.orders.receipt', 'products.view', 'units.view', 'packagings.view']), 403, 'Accès aux achats non autorisé.');
 
         $can = fn ($p) => $u->can($p);
 
@@ -38,6 +38,9 @@ class PurchaseController extends Controller
             'to_validate' => $can('purchases.requests.validate') ? PurchaseRequest::where('status', 'to_validate')->count() : null,
             'to_order'    => $can('purchases.requests.view') ? PurchaseRequest::whereIn('status', ['approved', 'partially_ordered'])->count() : null,
             'ruptures'    => $can('purchases.stock-ruptures.view') ? app(StockAlertService::class)->count() : null,
+            // Catalogue : produits, et ceux dont un emballage n'a pas encore de code-barres
+            'products'      => $can('products.view') ? \App\Models\Product::count() : null,
+            'missing_codes' => $can('products.view') ? \App\Models\Product::whereHas('productPackagings', fn ($pp) => $pp->where(fn ($b) => $b->whereNull('barcode')->orWhereRaw("TRIM(barcode) = ''")))->count() : null,
         ]);
     }
 

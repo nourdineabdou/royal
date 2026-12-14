@@ -63,6 +63,26 @@ Route::middleware('api.token')->group(function () {
         Route::get('/ruptures', [Api\PurchaseController::class, 'ruptures']);
     });
 
+    // ── Catalogue des achats : produits, unités, emballages, codes-barres ──
+    Route::prefix('catalog')->group(function () {
+        Route::get('/products', [Api\CatalogController::class, 'products']);
+        Route::get('/products/form', [Api\CatalogController::class, 'productForm']);
+        Route::post('/products', [Api\CatalogController::class, 'storeProduct']);
+        Route::get('/products/{product}', [Api\CatalogController::class, 'product']);
+        Route::put('/products/{product}', [Api\CatalogController::class, 'updateProduct']);
+        Route::delete('/products/{product}', [Api\CatalogController::class, 'destroyProduct']);
+        Route::post('/categories', [Api\CatalogController::class, 'storeCategory']);
+        Route::get('/units', [Api\CatalogController::class, 'units']);
+        Route::post('/units', [Api\CatalogController::class, 'storeUnit']);
+        Route::put('/units/{unit}', [Api\CatalogController::class, 'updateUnit']);
+        Route::delete('/units/{unit}', [Api\CatalogController::class, 'destroyUnit']);
+        Route::get('/packagings', [Api\CatalogController::class, 'packagings']);
+        Route::post('/packagings', [Api\CatalogController::class, 'storePackaging']);
+        Route::put('/packagings/{packaging}', [Api\CatalogController::class, 'updatePackaging']);
+        Route::delete('/packagings/{packaging}', [Api\CatalogController::class, 'destroyPackaging']);
+        Route::delete('/codes/{productPackaging}', [Api\CatalogController::class, 'removeCode']);
+    });
+
     // ── Comptabilité ──
     Route::prefix('accounting')->group(function () {
         Route::get('/', [Api\AccountingController::class, 'overview']);
