@@ -75,7 +75,9 @@ class StockScanController extends Controller
             'lines.*.product_packaging_id' => 'nullable|integer',
             'lines.*.count'                => 'required|numeric|gt:0|max:1000000',
         ], [
-            'lines.required' => 'Aucun article scanné.',
+            'lines.required'  => 'Aucun article scanné.',
+            'lines.*.count.gt'  => 'Chaque quantité doit être supérieure à zéro.',
+            'lines.*.count.max' => 'Quantité trop grande : vérifiez la saisie.',
         ]);
 
         $stockId = (int) $data['stock_id'];
