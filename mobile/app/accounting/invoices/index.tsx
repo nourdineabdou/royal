@@ -2,19 +2,13 @@ import { Stack, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { Chips } from '@/components/Chips';
-import { money } from '@/components/PurchaseCards';
+import { INVOICE_COLORS, money } from '@/components/PurchaseCards';
 import { Badge, Empty, Loading, Notice } from '@/components/ui';
 import { fmtDate } from '@/lib/format';
 import { colors, radius } from '@/lib/theme';
-import type { InvoiceState, InvoiceSummary } from '@/lib/types';
+import type { InvoiceSummary } from '@/lib/types';
 import { usePaged } from '@/lib/usePaged';
 
-export const INVOICE_COLORS: Record<InvoiceState, [string, string]> = {
-  to_check: ['#B45309', '#FEF3C7'],
-  to_pay: ['#B91C1C', '#FEE2E2'],
-  paid: ['#047857', '#D1FAE5'],
-  waiting: ['#475569', '#F1F5F9'],
-};
 
 /** Factures fournisseurs : à contrôler, à payer, payées. */
 export default function Invoices() {
