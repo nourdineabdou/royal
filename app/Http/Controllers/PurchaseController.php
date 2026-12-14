@@ -273,9 +273,8 @@ class PurchaseController extends Controller
     public function confirmOrder(PurchaseOrder $order)
     {
         $this->perm('purchases.orders.confirm');
-        $order->update(['status' => 'ordered']);
 
-        return back()->with('success', 'Commande confirmée et envoyée au fournisseur.');
+        return back()->with('success', $order->confirm());
     }
 
     /**
@@ -285,26 +284,11 @@ class PurchaseController extends Controller
     {
         $this->perm('purchases.orders.validate-invoice');
 
-        if (!in_array($order->status, ['received', 'partial'])) {
-            return back()->with('error', 'La commande doit être au moins partiellement reçue avant de valider la facture.');
+        if ($blocker = $order->invoiceBlocker()) {
+            return back()->with('error', $blocker);
         }
 
-        // Sans prix, le montant à payer serait faux : le responsable achat doit d'abord les saisir
-        $order->loadMissing('items');
-        if ($order->hasMissingPrices()) {
-            return back()->with('error', 'Des prix manquent sur ce bon de commande : le responsable achat doit les saisir (devis ou facture) avant la validation de la facture.');
-        }
-
-        if ($order->invoice_validated_at) {
-            return back()->with('error', 'Cette facture est déjà validée.');
-        }
-
-        $order->update([
-            'invoice_validated_at' => now(),
-            'invoice_validated_by' => auth()->id(),
-        ]);
-
-        return back()->with('success', 'Facture validée — le paiement peut maintenant être enregistré.');
+        return back()->with('success', $order->validateInvoiceBy(auth()->user()));
     }
 
     /**
@@ -431,35 +415,7 @@ class PurchaseController extends Controller
             'amount'          => 'required|numeric|min:0.01|max:' . $order->remaining_amount,
         ]);
 
-        $supplierPayment = SupplierPayment::create([
-            'purchase_order_id' => $order->id,
-            'payment_type_id'   => $request->payment_type_id,
-            'amount'            => $request->amount,
-            'paid_at'           => now(),
-        ]);
-
-        // Créer une transaction comptable pour le paiement fournisseur
-        // ('purchase' — même famille que la réception ; la table transactions n'a pas de type 'supplier_payment')
-        Transaction::create([
-            'type'      => 'purchase',
-            'amount'    => $request->amount,
-            'reference' => 'SUPP-PAY-' . $order->id,
-            'date'      => now()->toDateString(),
-            'module'    => 'purchase',
-            'description' => 'Paiement fournisseur pour commande #' . $order->id,
-        ]);
-
-        app(AccountingEntryService::class)->postSupplierPayment($supplierPayment);
-
-        $newPaid      = $order->paid_amount + $request->amount;
-        $newRemaining = $order->total_amount - $newPaid;
-        $payStatus    = $newRemaining <= 0 ? 'paid' : 'partial';
-
-        $order->update([
-            'paid_amount'      => $newPaid,
-            'remaining_amount' => max(0, $newRemaining),
-            'payment_status'   => $payStatus,
-        ]);
+        $order->pay((float) $request->amount, $request->payment_type_id ? (int) $request->payment_type_id : null);
 
         return back()->with('success', 'Paiement enregistré.');
     }
@@ -467,9 +423,8 @@ class PurchaseController extends Controller
     public function cancelOrder(PurchaseOrder $order)
     {
         $this->perm('purchases.orders.cancel');
-        $order->update(['status' => 'cancelled']);
 
-        return back()->with('success', 'Commande annulée.');
+        return back()->with('success', $order->cancel());
     }
 
     // ─── Suppliers ────────────────────────────────────────────────────────────

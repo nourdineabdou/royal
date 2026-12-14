@@ -136,4 +136,42 @@ class GoodsReceiptService
 
         return $qty ? (float) $qty : 1.0;
     }
+
+    /**
+     * Attendu par produit d'un BC, en unité de base (un BC peut avoir 2 lignes du même produit) :
+     * commandé, déjà reçu, libellé « 3 Carton + 2 kg », et l'emballage commandé (case « Reçu » principale).
+     * Utilisé par le formulaire de réception du site et par l'application mobile.
+     *
+     * @return \Illuminate\Support\Collection<int, array{product_id: int, ordered: float, received: float, label: string, primary_pp: ?int}>
+     */
+    public function expected(PurchaseOrder $order)
+    {
+        $order->loadMissing(['items.product.unit', 'items.packaging']);
+        $fmt = fn ($n) => rtrim(rtrim(number_format((float) $n, 2, ',', ' '), '0'), ',');
+
+        return $order->items->groupBy('product_id')->map(function ($lines, $productId) use ($fmt) {
+            $ordered = $received = 0.0;
+            $labels = [];
+            foreach ($lines as $line) {
+                $f = $this->lineFactor($line);
+                $ordered  += (float) $line->quantity * $f;
+                $received += $line->received_quantity * $f;
+                $labels[]  = $fmt($line->quantity) . ' ' . ($line->packaging->name ?? ($line->product->unit->symbol ?? ''));
+            }
+
+            // Unité dans laquelle la ligne a été commandée (ex : « Carton de 12 »)
+            $first = $lines->first();
+            $primaryPp = $first->packaging_id
+                ? ProductPackaging::where('product_id', $productId)->where('packaging_id', $first->packaging_id)->value('id')
+                : null;
+
+            return [
+                'product_id' => (int) $productId,
+                'ordered'    => round($ordered, 2),
+                'received'   => round($received, 2),
+                'label'      => implode(' + ', $labels),
+                'primary_pp' => $primaryPp,
+            ];
+        })->values();
+    }
 }

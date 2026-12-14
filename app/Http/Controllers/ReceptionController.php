@@ -81,36 +81,10 @@ class ReceptionController extends Controller
 
         $order->load(['supplier', 'items.product.unit', 'items.packaging']);
 
-        // Attendu par produit, en unité de base (une commande peut avoir 2 lignes du même produit).
-        $expected = $order->items->groupBy('product_id')->map(function ($lines, $productId) {
-            $ordered = $received = 0.0;
-            $labels = [];
-            foreach ($lines as $line) {
-                $f = $this->receipts->lineFactor($line);
-                $ordered  += (float) $line->quantity * $f;
-                $received += $line->received_quantity * $f;
-                $labels[]  = $this->fmt($line->quantity) . ' ' . ($line->packaging->name ?? ($line->product->unit->symbol ?? ''));
-            }
-
-            // Unité dans laquelle la ligne a été commandée (ex : « Carton de 12 ») : c'est la case
-            // « Reçu » principale que le magasinier remplit, comme sur le BL papier.
-            $first = $lines->first();
-            $primaryPp = $first->packaging_id
-                ? ProductPackaging::where('product_id', $productId)->where('packaging_id', $first->packaging_id)->value('id')
-                : null;
-
-            return [
-                'product_id' => (int) $productId,
-                'ordered'    => round($ordered, 2),
-                'received'   => round($received, 2),
-                'label'      => implode(' + ', $labels),
-                'primary_pp' => $primaryPp,
-            ];
-        })->values();
-
+        // Attendu par produit, en unité de base ; la case « Reçu » principale est l'emballage commandé.
         return view('purchases.receptions.form', $this->formData() + [
             'order'    => $order,
-            'expected' => $expected,
+            'expected' => $this->receipts->expected($order),
         ]);
     }
 

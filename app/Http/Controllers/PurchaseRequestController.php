@@ -174,20 +174,7 @@ class PurchaseRequestController extends Controller
         ]);
 
         // Statut de départ selon qui la crée (magasinier / acheteur / responsable des achats)
-        $purchaseRequest = PurchaseRequest::create([
-            'reference'    => 'DA-' . now()->format('ymd') . '-' . strtoupper(substr(uniqid(), -4)),
-            'requested_by' => auth()->id(),
-            'notes'        => $validated['notes'] ?? null,
-        ] + PurchaseRequest::submittedStatusFor(auth()->user()));
-
-        foreach ($validated['items'] as $item) {
-            PurchaseRequestItem::create([
-                'purchase_request_id' => $purchaseRequest->id,
-                'product_id'          => $item['product_id'],
-                'quantity'            => $item['quantity'],
-                'notes'               => $item['notes'] ?? null,
-            ]);
-        }
+        $purchaseRequest = PurchaseRequest::submit(auth()->user(), $validated['items'], $validated['notes'] ?? null);
 
         return redirect()->route('purchases.requests.show', $purchaseRequest)
             ->with('success', "Demande d'achat {$purchaseRequest->reference} créée : " . PurchaseRequest::nextStepText($purchaseRequest->status));
@@ -209,38 +196,25 @@ class PurchaseRequestController extends Controller
     public function approve(PurchaseRequest $purchaseRequest)
     {
         $this->perm('purchases.requests.approve');
-        abort_unless($purchaseRequest->status === 'pending', 422, 'Cette demande n\'est pas en attente d\'approbation.');
 
-        $purchaseRequest->update(['status' => 'to_validate', 'achat_approved_by' => auth()->id(), 'achat_approved_at' => now()]);
-
-        return back()->with('success', "Demande {$purchaseRequest->reference} approuvée : elle part à la validation du responsable des achats.");
+        return back()->with('success', $purchaseRequest->approveBy(auth()->user()));
     }
 
     /** ② Le responsable des achats valide : il peut créer les bons de commande. */
     public function validateRequest(PurchaseRequest $purchaseRequest)
     {
         $this->perm('purchases.requests.validate');
-        abort_unless($purchaseRequest->status === 'to_validate', 422, 'Cette demande n\'est pas en attente de validation.');
 
-        $purchaseRequest->update(['status' => 'approved', 'rh_approved_by' => auth()->id(), 'rh_approved_at' => now()]);
-
-        return back()->with('success', "Demande {$purchaseRequest->reference} validée : le bon de commande peut être fait.");
+        return back()->with('success', $purchaseRequest->validateBy(auth()->user()));
     }
 
     /** Refus par le responsable achat ou la RH, avec un motif. */
     public function reject(Request $request, PurchaseRequest $purchaseRequest)
     {
-        $user = auth()->user();
-        $allowed = ($purchaseRequest->status === 'pending' && $user?->can('purchases.requests.approve'))
-                || ($purchaseRequest->status === 'to_validate' && $user?->can('purchases.requests.validate'));
-        abort_unless($allowed, 403, 'Vous ne pouvez pas refuser cette demande.');
-
+        abort_unless($purchaseRequest->canBeRejectedBy(auth()->user()), 403, 'Vous ne pouvez pas refuser cette demande.');
         $data = $request->validate(['rejection_reason' => 'required|string|max:1000'], ['rejection_reason.required' => 'Indiquez le motif du refus.']);
-        $purchaseRequest->update([
-            'status' => 'rejected', 'rejected_by' => $user->id, 'rejected_at' => now(), 'rejection_reason' => $data['rejection_reason'],
-        ]);
 
-        return back()->with('success', "Demande {$purchaseRequest->reference} refusée.");
+        return back()->with('success', $purchaseRequest->rejectBy(auth()->user(), $data['rejection_reason']));
     }
 
     /**

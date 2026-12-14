@@ -82,33 +82,9 @@ class KitchenRequestController extends Controller
             'items.required'   => 'Ajoutez au moins un produit.',
         ]);
 
-        $kr = DB::transaction(function () use ($data) {
-            // Un même produit saisi deux fois est regroupé
-            $lines = collect($data['items'])->groupBy('product_id')->map(fn ($rows) => round($rows->sum('quantity'), 2));
+        [$kr, $msg] = $this->service()->create($data, auth()->user());
 
-            // Demande importante (> seuil % du stock d'un produit, tous magasins) : le responsable des achats
-            // l'approuve d'abord, ensuite seulement elle arrive chez le magasinier.
-            $inStock = KitchenRequest::stockQuantities(null, $lines->keys());
-            $big = $lines->contains(fn ($qty, $pid) => KitchenRequest::exceedsThreshold($qty, $inStock[$pid] ?? 0));
-
-            $kr = KitchenRequest::create([
-                'kitchen'      => trim($data['kitchen']),
-                'needed_on'    => $data['needed_on'] ?? null,
-                'notes'        => $data['notes'] ?? null,
-                'requested_by' => auth()->id(),
-                'status'       => $big ? 'to_approve' : 'pending',
-            ]);
-            foreach ($lines as $pid => $qty) {
-                $kr->items()->create(['product_id' => $pid, 'requested_quantity' => $qty]);
-            }
-
-            return $kr;
-        });
-
-        return redirect()->route('kitchen.requests.show', $kr)
-            ->with('success', $kr->status === 'to_approve'
-                ? "Demande {$kr->reference} envoyée : quantité importante (plus de " . KitchenRequest::thresholdLabel() . " du stock), le responsable des achats doit l'approuver avant le magasin."
-                : "Demande {$kr->reference} envoyée au magasin.");
+        return redirect()->route('kitchen.requests.show', $kr)->with('success', $msg);
     }
 
     public function show(KitchenRequest $kitchenRequest)
@@ -126,92 +102,13 @@ class KitchenRequestController extends Controller
     public function take(Request $request, KitchenRequest $kitchenRequest)
     {
         $this->perm('kitchen.requests.validate');
-        abort_unless($kitchenRequest->canBeTakenBy(auth()->user()), 403, 'Cette sortie est remise à un autre cuisinier : c\'est lui qui doit la confirmer.');
 
         $request->validate([
             'sites'     => 'nullable|array',
             'sites.*'   => 'array',
             'sites.*.*' => 'nullable|numeric|min:0|max:99999999', // unité de base
         ]);
-        $sitesInput = (array) $request->input('sites', []);
-
-        $belowMin = [];
-        DB::transaction(function () use ($kitchenRequest, $sitesInput, &$belowMin) {
-            $kr = KitchenRequest::lockForUpdate()->with(['items.product.unit', 'receiver'])->findOrFail($kitchenRequest->id);
-            if ($kr->status !== 'prepared') {
-                throw ValidationException::withMessages(['status' => 'Cette demande n\'est plus à confirmer.']);
-            }
-
-            // Sites du cuisinier : un seul → tout lui est attribué ; plusieurs → répartition obligatoire.
-            $siteIds = $kr->receivingSites(auth()->user())->pluck('id')->all();
-            $siteErrors = [];
-
-            $bs = 'BS-' . str_pad((string) $kr->id, 5, '0', STR_PAD_LEFT);
-            foreach ($kr->items as $item) {
-                $qty = (float) $item->delivered_quantity;
-                if ($qty <= 0) {
-                    continue;
-                }
-
-                if (count($siteIds) === 1) {
-                    $item->siteAllocations()->create(['site_id' => $siteIds[0], 'quantity' => $qty]);
-                } elseif (count($siteIds) > 1) {
-                    $split = collect($sitesInput[$item->id] ?? [])
-                        ->map(fn ($q) => round((float) $q, 2))
-                        ->filter(fn ($q, $sid) => $q > 0 && in_array((int) $sid, $siteIds, true));
-                    if (abs($split->sum() - $qty) > 0.01) {
-                        $unit = $item->product->unit->symbol ?? '';
-                        $siteErrors[] = "{$item->product->name} : reçu " . Qty::format($qty, $unit) . ', réparti ' . Qty::format($split->sum(), $unit);
-                        continue;
-                    }
-                    foreach ($split as $sid => $q) {
-                        $item->siteAllocations()->create(['site_id' => (int) $sid, 'quantity' => $q]);
-                    }
-                }
-                $stockItem = StockItem::where('stock_id', $kr->stock_id)->where('product_id', $item->product_id)->lockForUpdate()->first();
-                if (!$stockItem || (float) $stockItem->quantity + 0.0001 < $qty) {
-                    $unit = $item->product->unit->symbol ?? '';
-                    throw ValidationException::withMessages(['stock' =>
-                        "Stock insuffisant pour {$item->product->name} : disponible " . Qty::format($stockItem->quantity ?? 0, $unit)
-                        . ', remis ' . Qty::format($qty, $unit) . '. Prévenez le magasinier.']);
-                }
-                $stockItem->decrement('quantity', $qty);
-
-                StockMovement::create([
-                    'stock_id'      => $kr->stock_id,
-                    'product_id'    => $item->product_id,
-                    'type'          => 'out',
-                    'quantity'      => $qty,
-                    'origin_module' => 'kitchen',
-                    'origin_type'   => 'kitchen_request',
-                    'origin_id'     => $kr->id,
-                    'user_id'       => auth()->id(),
-                    'notes'         => "{$bs} — {$kr->kitchen} — demande {$kr->reference}",
-                ]);
-
-                // Seuil minimum atteint dans le Stock Catering ? (la DA automatique sera mise à jour)
-                if (app(\App\Services\StockAlertService::class)->isBelow($item->product)) {
-                    $belowMin[] = $item->product->name;
-                }
-            }
-
-            if ($siteErrors) {
-                throw ValidationException::withMessages(['sites' => array_merge(
-                    ['Répartissez tout ce que vous recevez entre vos sites :'], $siteErrors)]);
-            }
-
-            $kr->update([
-                'status'       => 'validated',
-                'validated_by' => auth()->id(),
-                'validated_at' => now(),
-                'bs_number'    => $bs,
-            ]);
-        });
-
-        $msg = 'Sortie validée : bon de sortie BS-' . str_pad((string) $kitchenRequest->id, 5, '0', STR_PAD_LEFT) . ' créé.';
-        if ($belowMin) {
-            $msg .= ' Sous le seuil minimum : ' . implode(', ', array_unique($belowMin)) . ' (ajouté à la demande d\'achat automatique du magasinier).';
-        }
+        $msg = $this->service()->take($kitchenRequest, (array) $request->input('sites', []), auth()->user());
 
         return redirect()->route('kitchen.requests.show', $kitchenRequest)->with('success', $msg);
     }
@@ -221,38 +118,18 @@ class KitchenRequestController extends Controller
     {
         $this->perm('kitchen.requests.validate');
         $data = $request->validate(['contest_note' => 'required|string|max:500'], ['contest_note.required' => 'Expliquez ce qui ne va pas.']);
-        abort_unless($kitchenRequest->status === 'prepared', 422, 'Cette demande n\'est plus à confirmer.');
-        abort_unless($kitchenRequest->canBeTakenBy(auth()->user()), 403, 'Cette sortie est remise à un autre cuisinier.');
+        $msg = $this->service()->contest($kitchenRequest, $data['contest_note'], auth()->user());
 
-        $kitchenRequest->update([
-            'status'       => 'pending',
-            'contest_note' => 'Cuisine : ' . $data['contest_note'],
-            'prepared_by'  => null,
-            'prepared_at'  => null,
-        ]);
-
-        return redirect()->route('kitchen.requests.index')->with('success', "Demande {$kitchenRequest->reference} renvoyée au magasinier.");
+        return redirect()->route('kitchen.requests.index')->with('success', $msg);
     }
 
-    /**
-     * Annulation :
-     *  - la cuisine annule sa demande tant qu'elle n'est pas préparée ;
-     *  - le magasinier annule une demande ou une remise pas encore validée (les quantités réservées sont libérées).
-     */
+    /** Annulation : par la cuisine (demande pas encore préparée) ou par le magasinier (pas encore validée). */
     public function cancel(KitchenRequest $kitchenRequest)
     {
-        $user = auth()->user();
-        $isStore = $user?->can('kitchen.requests.prepare');
-        abort_unless(
-            $kitchenRequest->requested_by === $user?->id || $isStore || $user?->hasRole(['admin', 'super-admin']),
-            403
-        );
-        $allowed = $isStore ? ['pending', 'to_approve', 'prepared'] : ['pending'];
-        abort_unless(in_array($kitchenRequest->status, $allowed), 422, 'Cette demande ne peut plus être annulée.');
-        $kitchenRequest->update(['status' => 'cancelled']);
+        $msg = $this->service()->cancel($kitchenRequest, auth()->user());
 
-        return redirect()->route($isStore ? 'stock.kitchen-requests.index' : 'kitchen.requests.index')
-            ->with('success', "Demande {$kitchenRequest->reference} annulée.");
+        return redirect()->route(auth()->user()->can('kitchen.requests.prepare') ? 'stock.kitchen-requests.index' : 'kitchen.requests.index')
+            ->with('success', $msg);
     }
 
     /** Le magasinier initie la sortie (feuille manuscrite, cuisinier au comptoir) : elle part directement « à confirmer ». */
@@ -294,9 +171,7 @@ class KitchenRequestController extends Controller
             'stock_id'           => 'required|exists:stocks,id',
             'needed_on'          => 'nullable|date',
             'notes'              => 'nullable|string|max:500',
-            'receiver_id'        => ['required', \Illuminate\Validation\Rule::exists('model_has_roles', 'model_id')
-                ->where('model_type', \App\Models\User::class)
-                ->where('role_id', \Spatie\Permission\Models\Role::where('name', 'cuisinier')->value('id'))],
+            'receiver_id'        => ['required', self::cookRule()],
             'items'              => 'required|array|min:1',
             'items.*.product_id' => 'required|integer|exists:products,id',
             'items.*.quantity'   => 'required|numeric|gt:0|max:99999999', // unité de base
@@ -306,54 +181,9 @@ class KitchenRequestController extends Controller
             'items.required'   => 'Ajoutez au moins un produit.',
         ]);
 
-        $kr = DB::transaction(function () use ($data) {
-            $stockId = (int) $data['stock_id'];
-            $reserved = KitchenRequest::reservedQuantities($stockId);
-            $lines = collect($data['items'])->groupBy('product_id')->map(fn ($rows) => round($rows->sum('quantity'), 2));
-            $products = Product::with('unit')->whereIn('id', $lines->keys())->get()->keyBy('id');
+        [, $msg] = $this->service()->createFromStore($data, auth()->user());
 
-            $errors = [];
-            $big = false;
-            foreach ($lines as $pid => $qty) {
-                $inStock = (float) StockItem::where('stock_id', $stockId)->where('product_id', $pid)->lockForUpdate()->value('quantity');
-                $free = $inStock - ($reserved[$pid] ?? 0);
-                if ($qty > $free + 0.0001) {
-                    $unit = $products[$pid]->unit->symbol ?? '';
-                    $errors[] = "{$products[$pid]->name} : disponible " . Qty::format(max(0, $free), $unit) . ', remis ' . Qty::format($qty, $unit);
-                }
-                $big = $big || KitchenRequest::exceedsThreshold($qty, $inStock);
-            }
-            if ($errors) {
-                throw ValidationException::withMessages(['items' => array_merge(['Stock insuffisant :'], $errors)]);
-            }
-
-            $kr = KitchenRequest::create([
-                // Cuisine : celle saisie, sinon la dernière utilisée par ce cuisinier, sinon « Cuisine »
-                'kitchen'      => trim((string) ($data['kitchen'] ?? '')) ?: (KitchenRequest::where('requested_by', $data['receiver_id'])->whereNotNull('kitchen')->latest()->value('kitchen') ?: 'Cuisine'),
-                'stock_id'     => $stockId,
-                'needed_on'    => $data['needed_on'] ?? null,
-                'notes'        => $data['notes'] ?? null,
-                'requested_by' => auth()->id(),
-                'prepared_by'  => auth()->id(),
-                'prepared_at'  => now(),
-                'receiver_id'  => (int) $data['receiver_id'],
-                // Sortie importante (> seuil % du stock d'un produit) : le responsable des achats approuve d'abord.
-                // Sinon elle part directement au cuisinier, qui confirme la réception.
-                'status'       => $big ? 'to_approve' : 'prepared',
-            ]);
-            foreach ($lines as $pid => $qty) {
-                $kr->items()->create(['product_id' => $pid, 'requested_quantity' => $qty, 'delivered_quantity' => $qty]);
-            }
-
-            return $kr;
-        });
-
-        $kr->load('receiver');
-
-        return redirect()->route('stock.kitchen-requests.index')
-            ->with('success', $kr->status === 'to_approve'
-                ? "Sortie {$kr->reference} pour {$kr->receiver->name} : quantité importante (plus de " . KitchenRequest::thresholdLabel() . " du stock), le responsable des achats doit l'approuver, puis le cuisinier la confirme."
-                : "Sortie {$kr->reference} remise à {$kr->receiver->name} (« {$kr->kitchen} ») : il doit se connecter et la confirmer pour qu'elle sorte du stock.");
+        return redirect()->route('stock.kitchen-requests.index')->with('success', $msg);
     }
 
     public function printBs(KitchenRequest $kitchenRequest)
@@ -425,66 +255,16 @@ class KitchenRequestController extends Controller
             'stock_id'    => 'required|exists:stocks,id',
             'delivered'   => 'required|array',
             'delivered.*' => 'nullable|numeric|min:0|max:99999999', // unité de base
-            'receiver_id'        => ['required', \Illuminate\Validation\Rule::exists('model_has_roles', 'model_id')
-                ->where('model_type', \App\Models\User::class)
-                ->where('role_id', \Spatie\Permission\Models\Role::where('name', 'cuisinier')->value('id'))],
+            'receiver_id' => ['required', self::cookRule()],
         ], [
             'receiver_id.required' => 'Choisissez le cuisinier qui reçoit la marchandise.',
             'receiver_id.exists'   => 'Choisissez un cuisinier de la liste.',
         ]);
 
-        DB::transaction(function () use ($data, $kitchenRequest) {
-            $kr = KitchenRequest::lockForUpdate()->with('items.product.unit')->findOrFail($kitchenRequest->id);
-            if ($kr->status !== 'pending') {
-                throw ValidationException::withMessages(['status' => 'Cette demande a déjà été préparée.']);
-            }
-            $stockId = (int) $data['stock_id'];
-            $reserved = KitchenRequest::reservedQuantities($stockId, $kr->id);
-            $errors = [];
-            $any = false;
-            $big = false;
+        $msg = $this->service()->prepare($kitchenRequest, $data, auth()->user());
 
-            foreach ($kr->items as $item) {
-                $qty = round((float) ($data['delivered'][$item->id] ?? 0), 2);
-                $inStock = (float) StockItem::where('stock_id', $stockId)->where('product_id', $item->product_id)->value('quantity');
-                $free = $inStock - ($reserved[$item->product_id] ?? 0);
-                if ($qty > $free + 0.0001) {
-                    $unit = $item->product->unit->symbol ?? '';
-                    $errors[] = "{$item->product->name} : disponible " . Qty::format(max(0, $free), $unit) . ', remis ' . Qty::format($qty, $unit);
-                }
-                // Au-delà du seuil : approbation nécessaire, sauf si le responsable des achats
-                // a déjà approuvé cette quantité sur la demande de la cuisine.
-                $alreadyApproved = $kr->approved_at && $qty <= (float) $item->requested_quantity + 0.0001;
-                $big = $big || (KitchenRequest::exceedsThreshold($qty, $inStock) && !$alreadyApproved);
-                $item->update(['delivered_quantity' => $qty]);
-                $any = $any || $qty > 0;
-            }
-
-            if ($errors) {
-                throw ValidationException::withMessages(['delivered' => array_merge(['Stock insuffisant :'], $errors)]);
-            }
-            if (!$any) {
-                throw ValidationException::withMessages(['delivered' => 'Aucune quantité remise.']);
-            }
-
-            $kr->update(array_merge([
-                'status'       => $big ? 'to_approve' : 'prepared',
-                'stock_id'     => $stockId,
-                'prepared_by'  => auth()->id(),
-                'prepared_at'  => now(),
-                'receiver_id'  => (int) $data['receiver_id'],
-                'contest_note' => null,
-            ], $big ? ['approved_by' => null, 'approved_at' => null] : []));
-        });
-
-        $status = $kitchenRequest->fresh()->status;
-
-        return redirect()->route('stock.kitchen-requests.index')
-            ->with('success', $status === 'to_approve'
-                ? "Demande {$kitchenRequest->reference} préparée : quantité importante (plus de " . KitchenRequest::thresholdLabel() . " du stock), en attente de l'approbation du responsable des achats."
-                : "Demande {$kitchenRequest->reference} remise : en attente de la validation du cuisinier.");
+        return redirect()->route('stock.kitchen-requests.index')->with('success', $msg);
     }
-
     // ═══ Consommation par site ══════════════════════════════════════════════
 
     /** Ce que chaque site a reçu (sorties validées, réparties par le cuisinier), sur une période. */
@@ -592,91 +372,22 @@ class KitchenRequestController extends Controller
             'qty'   => 'required|array',
             'qty.*' => 'nullable|numeric|min:0|max:99999999', // unité de base
         ]);
+        $msg = $this->service()->approve($kitchenRequest, $data['qty'], auth()->user());
 
-        [$changed, $prepared] = DB::transaction(function () use ($data, $kitchenRequest) {
-            $kr = KitchenRequest::lockForUpdate()->with('items.product.unit')->findOrFail($kitchenRequest->id);
-            if ($kr->status !== 'to_approve') {
-                throw ValidationException::withMessages(['status' => 'Cette sortie n\'est plus à approuver.']);
-            }
-
-            // Avant préparation (demande de la cuisine) : on approuve les quantités demandées, la demande
-            // part ensuite au magasinier. Après préparation : on approuve ce qui sort du magasin choisi.
-            $prepared = $kr->isPrepared();
-            $column = $prepared ? 'delivered_quantity' : 'requested_quantity';
-            $reserved = $prepared ? KitchenRequest::reservedQuantities($kr->stock_id, $kr->id) : [];
-            $errors = [];
-            $any = false;
-            $changed = false;
-
-            foreach ($kr->items as $item) {
-                $qty = round((float) ($data['qty'][$item->id] ?? $item->{$column} ?? 0), 2);
-                if ($prepared) {
-                    $inStock = (float) StockItem::where('stock_id', $kr->stock_id)->where('product_id', $item->product_id)->lockForUpdate()->value('quantity');
-                    $free = $inStock - ($reserved[$item->product_id] ?? 0);
-                    if ($qty > $free + 0.0001) {
-                        $unit = $item->product->unit->symbol ?? '';
-                        $errors[] = "{$item->product->name} : disponible " . Qty::format(max(0, $free), $unit) . ', sortie ' . Qty::format($qty, $unit);
-                    }
-                }
-                if (abs($qty - (float) $item->{$column}) > 0.0001) {
-                    $changed = true;
-                    $item->update([$column => $qty]);
-                }
-                $any = $any || $qty > 0;
-            }
-
-            if ($errors) {
-                throw ValidationException::withMessages(['qty' => array_merge(['Stock insuffisant :'], $errors)]);
-            }
-            if (!$any) {
-                throw ValidationException::withMessages(['qty' => 'Aucune quantité : utilisez plutôt « Refuser ».']);
-            }
-
-            $kr->update([
-                'status'      => $prepared ? 'prepared' : 'pending', // → cuisinier / → magasinier
-                'approved_by' => auth()->id(),
-                'approved_at' => now(),
-            ]);
-
-            return [$changed, $prepared];
-        });
-
-        return redirect()->route('stock.kitchen-requests.approvals')
-            ->with('success', ($prepared ? 'Sortie ' : 'Demande ') . "{$kitchenRequest->reference} approuvée"
-                . ($changed ? ' avec quantités modifiées' : '')
-                . ($prepared ? ' : le cuisinier peut la confirmer.' : ' : elle part au magasinier, qui fera la sortie.'));
+        return redirect()->route('stock.kitchen-requests.approvals')->with('success', $msg);
     }
 
     /**
-     * Le responsable des achats refuse :
-     *  - une demande de la cuisine (pas encore au magasin) est refusée (annulée) avec le motif ;
-     *  - une sortie préparée revient au magasinier avec le motif.
+     * Le responsable des achats refuse : une demande de la cuisine est annulée avec le motif ;
+     * une sortie préparée revient au magasinier avec le motif.
      */
     public function reject(Request $request, KitchenRequest $kitchenRequest)
     {
         $this->perm('kitchen.requests.approve');
         $data = $request->validate(['contest_note' => 'required|string|max:500'], ['contest_note.required' => 'Indiquez le motif.']);
-        abort_unless($kitchenRequest->status === 'to_approve', 422, 'Cette sortie n\'est plus à approuver.');
+        $msg = $this->service()->reject($kitchenRequest, $data['contest_note']);
 
-        if (!$kitchenRequest->isPrepared()) {
-            $kitchenRequest->update([
-                'status'       => 'cancelled',
-                'contest_note' => 'Refusée par le resp. achats : ' . $data['contest_note'],
-            ]);
-
-            return redirect()->route('stock.kitchen-requests.approvals')
-                ->with('success', "Demande {$kitchenRequest->reference} refusée : le cuisinier verra le motif.");
-        }
-
-        $kitchenRequest->update([
-            'status'       => 'pending',
-            'contest_note' => 'Resp. achats : ' . $data['contest_note'],
-            'prepared_by'  => null,
-            'prepared_at'  => null,
-        ]);
-
-        return redirect()->route('stock.kitchen-requests.approvals')
-            ->with('success', "Sortie {$kitchenRequest->reference} renvoyée au magasinier.");
+        return redirect()->route('stock.kitchen-requests.approvals')->with('success', $msg);
     }
 
     /**
@@ -698,6 +409,19 @@ class KitchenRequestController extends Controller
         }
 
         return $lines;
+    }
+
+    private function service(): \App\Services\KitchenRequestService
+    {
+        return app(\App\Services\KitchenRequestService::class);
+    }
+
+    /** Le réceptionnaire doit être un utilisateur ayant le rôle cuisinier. */
+    public static function cookRule()
+    {
+        return \Illuminate\Validation\Rule::exists('model_has_roles', 'model_id')
+            ->where('model_type', \App\Models\User::class)
+            ->where('role_id', \Spatie\Permission\Models\Role::where('name', 'cuisinier')->value('id'));
     }
 
     private function anyPerm(array $perms): void

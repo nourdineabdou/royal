@@ -224,4 +224,71 @@ class PurchaseRequest extends Model
             'status' => $allOrdered ? 'ordered' : ($anyOrdered ? 'partially_ordered' : 'approved'),
         ]);
     }
+
+    // ─── Circuit d'approbation (partagé par le site et l'application) ───────────
+
+    /**
+     * Nouvelle DA ; son statut de départ dépend de qui l'envoie (magasinier / acheteur / responsable des achats).
+     *
+     * @param  array<int, array{product_id: int, quantity: float, notes?: ?string}>  $items  quantités en unité de base
+     */
+    public static function submit(User $user, array $items, ?string $notes = null): self
+    {
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($user, $items, $notes) {
+            $pr = self::create([
+                'reference'    => 'DA-' . now()->format('ymd') . '-' . strtoupper(substr(uniqid(), -4)),
+                'requested_by' => $user->id,
+                'notes'        => $notes,
+            ] + self::submittedStatusFor($user));
+
+            foreach ($items as $item) {
+                PurchaseRequestItem::create([
+                    'purchase_request_id' => $pr->id,
+                    'product_id'          => $item['product_id'],
+                    'quantity'            => $item['quantity'],
+                    'notes'               => $item['notes'] ?? null,
+                ]);
+            }
+
+            return $pr;
+        });
+    }
+
+    /** ① Le responsable achat approuve une DA venue du magasinier. */
+    public function approveBy(User $user): string
+    {
+        abort_unless($user->can('purchases.requests.approve'), 403, 'Action non autorisée.');
+        abort_unless($this->status === 'pending', 422, 'Cette demande n\'est pas en attente d\'approbation.');
+        $this->update(['status' => 'to_validate', 'achat_approved_by' => $user->id, 'achat_approved_at' => now()]);
+
+        return "Demande {$this->reference} approuvée : elle part à la validation du responsable des achats.";
+    }
+
+    /** ② Le responsable des achats valide : les bons de commande peuvent être faits. */
+    public function validateBy(User $user): string
+    {
+        abort_unless($user->can('purchases.requests.validate'), 403, 'Action non autorisée.');
+        abort_unless($this->status === 'to_validate', 422, 'Cette demande n\'est pas en attente de validation.');
+        $this->update(['status' => 'approved', 'rh_approved_by' => $user->id, 'rh_approved_at' => now()]);
+
+        return "Demande {$this->reference} validée : le bon de commande peut être fait.";
+    }
+
+    /** Peut-il refuser la DA à son étape actuelle ? */
+    public function canBeRejectedBy(?User $user): bool
+    {
+        return ($this->status === 'pending' && (bool) $user?->can('purchases.requests.approve'))
+            || ($this->status === 'to_validate' && (bool) $user?->can('purchases.requests.validate'));
+    }
+
+    /** Refus avec motif, par le responsable achat ou le responsable des achats. */
+    public function rejectBy(User $user, string $reason): string
+    {
+        abort_unless($this->canBeRejectedBy($user), 403, 'Vous ne pouvez pas refuser cette demande.');
+        $this->update([
+            'status' => 'rejected', 'rejected_by' => $user->id, 'rejected_at' => now(), 'rejection_reason' => $reason,
+        ]);
+
+        return "Demande {$this->reference} refusée.";
+    }
 }

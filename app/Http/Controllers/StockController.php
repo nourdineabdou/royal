@@ -360,42 +360,7 @@ class StockController extends Controller
         ]);
 
         $stockId = (int) $data['stock_id'];
-        $notes   = trim($data['notes'] ?? '');
-        $count   = 0;
-
-        DB::transaction(function () use ($data, $stockId, $notes, &$count) {
-            $productIds = Product::whereIn('id', array_keys($data['quantities']))->pluck('id');
-
-            foreach ($productIds as $prodId) {
-                $newQty = round((float) $data['quantities'][$prodId], 2);
-
-                $item = StockItem::where('stock_id', $stockId)->where('product_id', $prodId)
-                    ->lockForUpdate()->first()
-                    ?? StockItem::create(['stock_id' => $stockId, 'product_id' => $prodId, 'quantity' => 0]);
-
-                $diff = round($newQty - (float) $item->quantity, 2);
-                if ($diff == 0.0) {
-                    continue;
-                }
-
-                $isInitial = (float) $item->quantity == 0.0
-                    && !StockMovement::where('stock_id', $stockId)->where('product_id', $prodId)->exists();
-
-                $item->update(['quantity' => $newQty]);
-
-                StockMovement::create([
-                    'stock_id'      => $stockId,
-                    'product_id'    => $prodId,
-                    'type'          => $diff > 0 ? 'in' : 'out',
-                    'quantity'      => abs($diff),
-                    'origin_module' => 'adjustment',
-                    'origin_type'   => $isInitial ? 'initial' : 'adjustment',
-                    'user_id'       => auth()->id(),
-                    'notes'         => $notes !== '' ? $notes : ($isInitial ? 'Stock initial' : 'Ajustement d\'inventaire'),
-                ]);
-                $count++;
-            }
-        });
+        $count   = app(\App\Services\StockAdjustmentService::class)->apply($stockId, $data['quantities'], $data['notes'] ?? '');
 
         return redirect()
             ->route($request->input('back') === 'initial' ? 'stock.initial' : 'stock.adjustments', ['stock_id' => $stockId])

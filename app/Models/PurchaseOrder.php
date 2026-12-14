@@ -109,4 +109,98 @@ class PurchaseOrder extends Model
     {
         return $this->status === 'received';
     }
+
+    public const STATUS_LABELS = [
+        'pending'   => 'En attente',
+        'ordered'   => 'Envoyée',
+        'partial'   => 'Reçue partiellement',
+        'received'  => 'Reçue',
+        'cancelled' => 'Annulée',
+    ];
+
+    /** Confirmation (envoi au fournisseur) — seulement tant que la commande est en attente. Site et application. */
+    public function confirm(): string
+    {
+        abort_unless($this->status === 'pending', 422, 'Cette commande n\'est plus en attente de confirmation.');
+        $this->update(['status' => 'ordered']);
+
+        return 'Commande confirmée et envoyée au fournisseur.';
+    }
+
+    /** Pourquoi la facture ne peut pas encore être validée (null : elle peut l'être). */
+    public function invoiceBlocker(): ?string
+    {
+        if (!in_array($this->status, ['received', 'partial'])) {
+            return 'La commande doit être au moins partiellement reçue avant de valider la facture.';
+        }
+        // Sans prix, le montant à payer serait faux : le responsable achat doit d'abord les saisir
+        $this->loadMissing('items');
+        if ($this->hasMissingPrices()) {
+            return 'Des prix manquent sur ce bon de commande : le responsable achat doit les saisir (devis ou facture) avant la validation de la facture.';
+        }
+        if ($this->invoice_validated_at) {
+            return 'Cette facture est déjà validée.';
+        }
+
+        return null;
+    }
+
+    /** Contrôle comptable de la facture fournisseur (préalable au paiement). Site et application. */
+    public function validateInvoiceBy(User $user): string
+    {
+        $blocker = $this->invoiceBlocker();
+        abort_if($blocker !== null, 422, (string) $blocker);
+        $this->update(['invoice_validated_at' => now(), 'invoice_validated_by' => $user->id]);
+
+        return 'Facture validée — le paiement peut maintenant être enregistré.';
+    }
+
+    /**
+     * Paiement fournisseur (montant déjà contrôlé ≤ reste à payer) : paiement, transaction, écriture comptable,
+     * puis montants payé / restant et statut de paiement du BC. Site et application.
+     */
+    public function pay(float $amount, ?int $paymentTypeId): SupplierPayment
+    {
+        abort_unless((bool) $this->invoice_validated_at, 422, 'La facture doit d\'abord être validée par la comptabilité (contrôle comptable).');
+
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($amount, $paymentTypeId) {
+            $payment = SupplierPayment::create([
+                'purchase_order_id' => $this->id,
+                'payment_type_id'   => $paymentTypeId,
+                'amount'            => $amount,
+                'paid_at'           => now(),
+            ]);
+
+            // ('purchase' — même famille que la réception ; la table transactions n'a pas de type 'supplier_payment')
+            Transaction::create([
+                'type'        => 'purchase',
+                'amount'      => $amount,
+                'reference'   => 'SUPP-PAY-' . $this->id,
+                'date'        => now()->toDateString(),
+                'module'      => 'purchase',
+                'description' => 'Paiement fournisseur pour commande #' . $this->id,
+            ]);
+
+            app(\App\Services\AccountingEntryService::class)->postSupplierPayment($payment);
+
+            $newPaid      = $this->paid_amount + $amount;
+            $newRemaining = $this->total_amount - $newPaid;
+            $this->update([
+                'paid_amount'      => $newPaid,
+                'remaining_amount' => max(0, $newRemaining),
+                'payment_status'   => $newRemaining <= 0 ? 'paid' : 'partial',
+            ]);
+
+            return $payment;
+        });
+    }
+
+    /** Annulation — seulement tant que la commande est en attente (rien n'a encore pu être reçu). */
+    public function cancel(): string
+    {
+        abort_unless($this->status === 'pending', 422, 'Seule une commande en attente peut être annulée.');
+        $this->update(['status' => 'cancelled']);
+
+        return 'Commande annulée.';
+    }
 }
