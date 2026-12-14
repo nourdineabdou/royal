@@ -133,6 +133,7 @@ class AccountingController extends Controller
             'amount.min'               => 'Le montant doit être supérieur à zéro.',
             'amount.required'          => 'Indiquez le montant.',
             'payment_type_id.required' => 'Choisissez le moyen de paiement.',
+            'payment_type_id.exists'   => 'Ce moyen de paiement n\'existe plus.',
         ]);
 
         $order->pay((float) $data['amount'], (int) $data['payment_type_id']);
@@ -212,6 +213,8 @@ class AccountingController extends Controller
         ], [
             'expense_type_id.required'     => 'Choisissez le type de dépense.',
             'payment_type_id.required'     => 'Choisissez le moyen de paiement.',
+            'payment_type_id.exists'       => 'Ce moyen de paiement n\'existe plus.',
+            'expense_type_id.exists'       => 'Ce type de dépense n\'existe pas (créez-le sur le site).',
             'amount.required'              => 'Indiquez le montant.',
             'amount.min'                   => 'Le montant doit être supérieur à zéro.',
             'payment_date.before_or_equal' => 'La date ne peut pas être dans le futur.',
