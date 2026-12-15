@@ -43,7 +43,7 @@ class PurchaseRequestController extends Controller
     public function create()
     {
         $this->perm('purchases.requests.create');
-        $products = Product::with(['unit', 'productPackagings.packaging'])->orderBy('name')->get();
+        $products = Product::with(['unit', 'productPackagings.packaging'])->selectable()->orderBy('name')->get();
         [$catalog, $refName] = $this->requestCatalog($products);
 
         // Pré-remplissage depuis la page Ruptures : prefill[product_id] = quantité en unité de base
@@ -84,7 +84,7 @@ class PurchaseRequestController extends Controller
         $info = $alerts->alerts()->keyBy(fn ($a) => $a['product']->id);
         $ref = $alerts->referenceStock();
         $covered = $alerts->alerts()->filter(fn ($a) => !$a['needs_order'] && $a['incoming'] > 0)->values();
-        [$catalog] = $this->requestCatalog(Product::with(['unit', 'productPackagings.packaging'])->orderBy('name')->get());
+        [$catalog] = $this->requestCatalog(Product::with(['unit', 'productPackagings.packaging'])->selectable($draft?->items->pluck('product_id') ?? [])->orderBy('name')->get());
 
         // Pourquoi un produit sous le seuil n'est pas reproposé : la DA ou le BC qui le couvre déjà
         $sources = $alerts->incomingSources();

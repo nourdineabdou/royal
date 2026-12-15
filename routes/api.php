@@ -70,6 +70,10 @@ Route::middleware('api.token')->group(function () {
         Route::post('/products', [Api\CatalogController::class, 'storeProduct']);
         Route::get('/products/{product}', [Api\CatalogController::class, 'product']);
         Route::put('/products/{product}', [Api\CatalogController::class, 'updateProduct']);
+        Route::post('/products/{product}/validate', [Api\CatalogController::class, 'validateProduct']);
+        Route::delete('/products/{product}/validate', [Api\CatalogController::class, 'unvalidateProduct']);
+        Route::post('/products/{product}/deactivate', [Api\CatalogController::class, 'deactivateProduct']);
+        Route::post('/products/{product}/activate', [Api\CatalogController::class, 'activateProduct']);
         Route::delete('/products/{product}', [Api\CatalogController::class, 'destroyProduct']);
         Route::post('/categories', [Api\CatalogController::class, 'storeCategory']);
         Route::get('/units', [Api\CatalogController::class, 'units']);

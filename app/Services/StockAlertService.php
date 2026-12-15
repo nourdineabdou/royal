@@ -42,7 +42,7 @@ class StockAlertService
             ->map(fn ($q) => (float) $q);
         $incoming = $this->incoming();
 
-        return Product::with(['unit', 'variants', 'productPackagings.packaging'])
+        return Product::with(['unit', 'variants', 'productPackagings.packaging'])->selectable()
             ->orderBy('name')->get()
             ->map(function (Product $p) use ($totals, $incoming) {
                 $total = $totals[$p->id] ?? 0.0;

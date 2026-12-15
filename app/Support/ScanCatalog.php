@@ -14,7 +14,7 @@ class ScanCatalog
 {
     public static function all(): Collection
     {
-        return Product::with(['unit', 'variants', 'productPackagings.packaging'])->orderBy('name')->get()
+        return Product::with(['unit', 'variants', 'productPackagings.packaging'])->selectable()->orderBy('name')->get()
             ->map(fn (Product $p) => self::entry($p))->values();
     }
 

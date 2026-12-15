@@ -22,7 +22,7 @@ class ProductionWasteController extends Controller
     public function create()
     {
         $this->perm('production.waste.create');
-        $products = Product::all();
+        $products = Product::selectable()->orderBy('name')->get();
         $stocks = Stock::all();
         return view('production.waste.create', compact('products', 'stocks'));
     }

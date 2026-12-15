@@ -67,7 +67,7 @@ class PosTransferController extends Controller
         // Stock source dédié catering
         $allStocks = Stock::where('module', 'catering')->orderBy('name')->get();
 
-        $products = Product::with(['packaging', 'productPackagings.packaging'])
+        $products = Product::with(['packaging', 'productPackagings.packaging'])->selectable()
             ->where('is_consumable', true)
             ->orderBy('name')
             ->get();

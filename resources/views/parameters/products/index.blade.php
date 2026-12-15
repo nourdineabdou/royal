@@ -59,11 +59,17 @@
             </thead>
             <tbody>
                 @forelse($products as $product)
-                    <tr class="border-b hover:bg-gray-50 transition">
+                    <tr class="border-b hover:bg-gray-50 transition {{ $product->is_active ? '' : 'opacity-60' }}">
                         <td class="px-6 py-4 text-sm text-gray-800">
                             <a href="{{ route('purchases.products.show', $product) }}" class="text-indigo-600 hover:text-indigo-800 font-semibold">
                                 {{ $product->name }}
                             </a>
+                            {{-- Revue du catalogue (faite depuis l'application mobile) --}}
+                            @if(!$product->is_active)
+                                <span class="ml-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-gray-200 text-gray-700" title="N'apparaît plus dans les listes de choix">Désactivé</span>
+                            @elseif($product->validated_at)
+                                <span class="ml-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-green-100 text-green-700" title="Nom et emballages vérifiés">✓ Validé</span>
+                            @endif
                         </td>
                         <td class="px-6 py-4 text-sm text-gray-600">
                             <span class="px-2 py-1 bg-blue-100 text-blue-800 rounded">{{ $product->unit->symbol }}</span>

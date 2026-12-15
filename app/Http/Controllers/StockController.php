@@ -301,7 +301,7 @@ class StockController extends Controller
             $withMoves  = StockMovement::where('stock_id', $stock->id)
                 ->distinct()->pluck('product_id')->flip();
 
-            $products = Product::with('unit')->orderBy('name')->get()
+            $products = Product::with('unit')->selectable($quantities->filter(fn ($q) => (float) $q != 0)->keys())->orderBy('name')->get()
                 ->map(function ($p) use ($quantities, $withMoves) {
                     $p->current_qty = (float) ($quantities[$p->id] ?? 0);
                     $p->is_new      = !isset($withMoves[$p->id]) && $p->current_qty == 0;

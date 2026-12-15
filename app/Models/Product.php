@@ -25,7 +25,27 @@ class Product extends Model
         'is_consumable' => 'boolean',
         'sale_price' => 'decimal:2',
         'min_stock' => 'decimal:2',
+        'is_active' => 'boolean',
+        'validated_at' => 'datetime',
     ];
+
+    /**
+     * Produits proposés dans les listes de choix (commandes, demandes, recettes, POS, scans…) :
+     * les actifs, plus ceux déjà présents dans le document qu'on modifie ($keep).
+     * L'historique (mouvements, stock, anciens documents) garde tous les produits.
+     */
+    public function scopeSelectable($query, iterable $keep = [])
+    {
+        $keep = collect($keep)->filter()->values()->all();
+
+        return $query->where(fn ($q) => $q->where('products.is_active', true)
+            ->when($keep, fn ($w) => $w->orWhereIn('products.id', $keep)));
+    }
+
+    public function validator()
+    {
+        return $this->belongsTo(User::class, 'validated_by');
+    }
 
     /** Seuil par défaut quand le produit n'a pas le sien : 3 emballages d'achat (3 sacs, 3 cartons…). */
     public const DEFAULT_MIN_PACKS = 3;

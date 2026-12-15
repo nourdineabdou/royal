@@ -75,7 +75,7 @@ class POSController extends Controller
     public function getExtras()
     {
         $this->perm('pos.view');
-        $products = Product::where('is_consumable', true)
+        $products = Product::where('is_consumable', true)->selectable()
             ->whereNotNull('sale_price')
             ->select('id', 'name', 'sale_price', 'unit_id')
             ->with('unit:id,name,symbol')

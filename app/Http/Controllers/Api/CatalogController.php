@@ -9,6 +9,7 @@ use App\Models\ProductCategory;
 use App\Models\ProductPackaging;
 use App\Models\Unit;
 use App\Services\ProductCatalogService;
+use App\Support\ProductDuplicates;
 use App\Support\Qty;
 use App\Support\ScanCatalog;
 use Illuminate\Http\Request;
@@ -28,7 +29,10 @@ class CatalogController extends Controller
 
     // ─── Produits ─────────────────────────────────────────────────────────────
 
-    /** Liste : recherche, filtre « emballages sans code-barres ». */
+    /**
+     * Liste : recherche et filtres de la revue du catalogue — à vérifier, validés, doublons possibles,
+     * emballages sans code-barres, désactivés. « Tous » ne montre que les produits actifs.
+     */
     public function products(Request $request)
     {
         $this->perm('products.view');
@@ -42,16 +46,23 @@ class CatalogController extends Controller
             fn ($b) => $b->whereNull('barcode')->orWhereRaw("TRIM(barcode) = ''")
         ));
 
-        $counts = [
-            'all'     => (clone $base)->count(),
-            'missing' => $missing(clone $base)->count(),
+        $dups = ProductDuplicates::map();
+        $active = fn ($q) => $q->where('is_active', true);
+        $filters = [
+            'all'        => $active,
+            'todo'       => fn ($q) => $active($q)->whereNull('validated_at'),
+            'validated'  => fn ($q) => $active($q)->whereNotNull('validated_at'),
+            'duplicates' => fn ($q) => $active($q)->whereIn('id', array_keys($dups) ?: [0]),
+            'missing'    => fn ($q) => $missing($active($q)),
+            'inactive'   => fn ($q) => $q->where('is_active', false),
         ];
-        $query = $request->query('filter') === 'missing' ? $missing(clone $base) : clone $base;
+        $counts = array_map(fn ($apply) => $apply(clone $base)->count(), $filters);
+        $query = ($filters[$request->query('filter')] ?? $filters['all'])(clone $base);
         $page = $query->with(['unit', 'productCategory', 'variants', 'productPackagings.packaging'])
             ->orderBy('name')->paginate(25);
 
         return response()->json([
-            'data'      => collect($page->items())->map(fn (Product $p) => $this->listEntry($p))->values(),
+            'data'      => collect($page->items())->map(fn (Product $p) => $this->listEntry($p, $dups))->values(),
             'next_page' => $page->hasMorePages() ? $page->currentPage() + 1 : null,
             'counts'    => $counts,
         ]);
@@ -97,6 +108,65 @@ class CatalogController extends Controller
         $this->catalog->delete($product);
 
         return response()->json(['message' => 'Produit « ' . $product->name . ' » supprimé.']);
+    }
+
+    // ─── Revue du catalogue : valider, désactiver ────────────────────────────
+
+    /** Nom et emballages vérifiés : le produit est classé « validé ». Renvoie le prochain à vérifier. */
+    public function validateProduct(Product $product)
+    {
+        $this->perm('products.edit');
+        if (!$product->is_active) {
+            return response()->json(['message' => 'Réactivez ce produit avant de le valider.'], 422);
+        }
+        $product->forceFill(['validated_at' => now(), 'validated_by' => auth()->id()])->save();
+
+        $next = Product::where('is_active', true)->whereNull('validated_at')->where('id', '!=', $product->id)
+            ->orderByRaw('name <= ?', [$product->name])->orderBy('name')->first(['id', 'name']);
+
+        return response()->json([
+            'message' => '« ' . $product->name . ' » est validé.',
+            'next'    => $next ? ['id' => $next->id, 'name' => $next->name] : null,
+        ] + $this->detail($product->fresh()));
+    }
+
+    public function unvalidateProduct(Product $product)
+    {
+        $this->perm('products.edit');
+        $product->forceFill(['validated_at' => null, 'validated_by' => null])->save();
+
+        return response()->json(['message' => 'Validation retirée : le produit est de nouveau à vérifier.'] + $this->detail($product->fresh()));
+    }
+
+    /** Doublon ou produit plus utilisé : il disparaît des listes de choix, l'historique est gardé. */
+    public function deactivateProduct(Product $product)
+    {
+        $this->perm('products.edit');
+        if ($blocker = $this->deactivateBlocker($product)) {
+            return response()->json(['message' => $blocker], 422);
+        }
+        $product->forceFill(['is_active' => false])->save();
+
+        return response()->json(['message' => '« ' . $product->name . ' » est désactivé.'] + $this->detail($product->fresh()));
+    }
+
+    public function activateProduct(Product $product)
+    {
+        $this->perm('products.edit');
+        $product->forceFill(['is_active' => true])->save();
+
+        return response()->json(['message' => '« ' . $product->name . ' » est réactivé.'] + $this->detail($product->fresh()));
+    }
+
+    /** Un produit qui a encore du stock reste actif : sinon ce stock ne pourrait plus sortir. */
+    private function deactivateBlocker(Product $product): ?string
+    {
+        $qty = (float) $product->stockItems()->sum('quantity');
+
+        return $qty != 0
+            ? 'Impossible de désactiver « ' . $product->name . ' » : il reste ' . Qty::format($qty, $product->unit->symbol ?? '')
+                . ' en stock. Sortez ce stock ou corrigez-le par un inventaire d\'abord.'
+            : null;
     }
 
     /** Nouvelle catégorie depuis le formulaire produit. */
@@ -256,9 +326,13 @@ class CatalogController extends Controller
 
     // ─── Mise en forme ────────────────────────────────────────────────────────
 
-    private function listEntry(Product $p): array
+    private function listEntry(Product $p, ?array $dups = null): array
     {
+        $dups ??= ProductDuplicates::map();
         $entry = ScanCatalog::entry($p);
+        $entry['is_active'] = (bool) ($p->is_active ?? true);
+        $entry['validated'] = $p->validated_at !== null;
+        $entry['duplicates'] = count($dups[$p->id] ?? []);
         $entry['category'] = $p->productCategory?->name;
         $entry['image_url'] = $p->variants->firstWhere('image')?->image_url;
         $entry['missing'] = collect($entry['packagings'])->filter(fn ($x) => trim((string) $x['barcode']) === '')->count();
@@ -272,9 +346,27 @@ class CatalogController extends Controller
     {
         $form = $this->catalog->formData($product);
         $u = auth()->user();
+        $dups = ProductDuplicates::map();
+        $product->loadMissing('validator');
 
         return [
-            'product' => $this->listEntry($product) + [
+            'review' => [
+                'is_active'    => (bool) $product->is_active,
+                'validated_at' => $product->validated_at?->format('d/m/Y à H:i'),
+                'validated_by' => $product->validator?->name,
+                'deactivate_blocker' => $product->is_active ? $this->deactivateBlocker($product) : null,
+                'duplicates'   => Product::with(['productCategory', 'unit', 'productPackagings'])
+                    ->whereIn('id', $dups[$product->id] ?? [0])->orderBy('name')->get()
+                    ->map(fn (Product $d) => [
+                        'id'         => $d->id,
+                        'name'       => $d->name,
+                        'category'   => $d->productCategory?->name,
+                        'packagings' => $d->productPackagings->count(),
+                        'stock'      => Qty::format((float) $d->stockItems()->sum('quantity'), $d->unit->symbol ?? ''),
+                        'validated'  => $d->validated_at !== null,
+                    ])->values(),
+            ],
+            'product' => $this->listEntry($product, $dups) + [
                 'product_category_id' => $product->product_category_id,
                 'unit_id'             => $product->unit_id,
                 'is_consumable'       => (bool) $product->is_consumable,
@@ -286,6 +378,7 @@ class CatalogController extends Controller
             'actions' => [
                 'edit'   => $u->can('products.edit'),
                 'delete' => $u->can('products.delete'),
+                'review' => $u->can('products.edit'),
             ],
         ] + $this->formLists($form);
     }

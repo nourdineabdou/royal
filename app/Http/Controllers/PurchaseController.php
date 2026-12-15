@@ -208,7 +208,7 @@ class PurchaseController extends Controller
     {
         $this->perm('purchases.orders.create');
         $suppliers    = Supplier::orderBy('name')->get();
-        $products     = Product::with('unit', 'productPackagings.packaging')->orderBy('name')->get();
+        $products     = Product::with('unit', 'productPackagings.packaging')->selectable()->orderBy('name')->get();
         $paymentTypes = PaymentType::orderBy('name')->get();
 
         return view('purchases.create', compact('suppliers', 'products', 'paymentTypes'));

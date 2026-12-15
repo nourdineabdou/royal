@@ -16,7 +16,7 @@ class RecipeController extends Controller
         $this->perm('meals.edit');
 
         $meal->load('recipe.items.product.unit');
-        $products = Product::with('unit')->orderBy('name')->get();
+        $products = Product::with('unit')->selectable($meal->recipe?->items->pluck('product_id') ?? [])->orderBy('name')->get();
 
         return view('meals.recipe', compact('meal', 'products'));
     }

@@ -39,8 +39,9 @@ class PurchaseController extends Controller
             'to_order'    => $can('purchases.requests.view') ? PurchaseRequest::whereIn('status', ['approved', 'partially_ordered'])->count() : null,
             'ruptures'    => $can('purchases.stock-ruptures.view') ? app(StockAlertService::class)->count() : null,
             // Catalogue : produits, et ceux dont un emballage n'a pas encore de code-barres
-            'products'      => $can('products.view') ? \App\Models\Product::count() : null,
-            'missing_codes' => $can('products.view') ? \App\Models\Product::whereHas('productPackagings', fn ($pp) => $pp->where(fn ($b) => $b->whereNull('barcode')->orWhereRaw("TRIM(barcode) = ''")))->count() : null,
+            'products'      => $can('products.view') ? \App\Models\Product::where('is_active', true)->count() : null,
+            'reviewed'      => $can('products.view') ? \App\Models\Product::where('is_active', true)->whereNotNull('validated_at')->count() : null,
+            'missing_codes' => $can('products.view') ? \App\Models\Product::where('is_active', true)->whereHas('productPackagings', fn ($pp) => $pp->where(fn ($b) => $b->whereNull('barcode')->orWhereRaw("TRIM(barcode) = ''")))->count() : null,
         ]);
     }
 
