@@ -267,6 +267,7 @@ class KitchenController extends Controller
             'status'       => $kr->status,
             'status_label' => $kr->status_label,
             'prepared'     => $kr->isPrepared(),
+            'approved'     => $kr->approved_at !== null, // par le responsable des achats
             'kitchen'      => $kr->kitchen,
             'needed_on'    => $kr->needed_on?->toDateString(),
             'created_at'   => $kr->created_at?->toIso8601String(),
