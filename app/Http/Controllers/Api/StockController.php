@@ -27,7 +27,7 @@ class StockController extends Controller
 
     private function ensureAdmin(): void
     {
-        abort_unless(auth()->user()?->hasRole(['admin', 'super-admin']), 403, 'Seul un administrateur peut faire le stock initial ou l\'inventaire.');
+        abort_unless(auth()->user()?->canManageInventory(), 403, 'Vous n\'avez pas le droit de faire le stock initial ou l\'inventaire.');
     }
 
     /** Magasins, avec le nombre de produits et d'alertes. */

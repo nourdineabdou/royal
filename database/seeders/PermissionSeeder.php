@@ -213,6 +213,7 @@ class PermissionSeeder extends Seeder
             'stock.transfer',
             'stock.assign-module',
             'stock.products.adjust',
+            'stock.inventory', // stock initial, inventaire, création de magasins
 
             // ── Demandes des cuisines au magasin ─────────────────────────────
             'kitchen.requests.create',   // cuisinier : demander

@@ -155,7 +155,7 @@
                 @if($__pendingBl)<span class="ml-auto bg-white text-emerald-700 text-[11px] font-bold px-2 py-0.5 rounded-full">{{ $__pendingBl }}</span>@endif
             </a>
             @endcan
-            @if(auth()->user()?->hasRole(['admin', 'super-admin']))
+            @if(auth()->user()?->canManageInventory())
             <a href="{{ route('stock.initial') }}"
                class="sidebar-link {{ request()->routeIs('stock.initial') ? 'active' : '' }}">
                 <i class="fa-solid fa-boxes-packing"></i> Stock initial
@@ -223,7 +223,7 @@
                 if (auth()->user()?->can('kitchen.requests.prepare')) {
                     array_splice($mobileLinks, 1, 0, [['stock.kitchen-requests.index', 'fa-utensils', 'Cuisines']]);
                 }
-                if (auth()->user()?->hasRole(['admin', 'super-admin'])) {
+                if (auth()->user()?->canManageInventory()) {
                     $mobileLinks[] = ['stock.adjustments', 'fa-sliders', 'Ajustement'];
                 }
                 $mobileLinks[] = $guideLink;

@@ -58,6 +58,12 @@ class User extends Authenticatable
         return $this->hasRole('cuisinier') && !$this->hasRole(['admin', 'super-admin']);
     }
 
+    /** Stock initial, inventaire et création de magasins : administrateurs, ou droit « stock.inventory ». */
+    public function canManageInventory(): bool
+    {
+        return $this->hasRole(['admin', 'super-admin']) || $this->can('stock.inventory');
+    }
+
     /** Sites auxquels l'utilisateur est rattaché (un cuisinier peut servir plusieurs sites). */
     public function sites()
     {

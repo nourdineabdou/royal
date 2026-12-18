@@ -8,7 +8,7 @@
        class="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold px-4 py-2 rounded-lg flex items-center gap-2">
         <i class="fa-solid fa-file-csv"></i> Exporter inventaire
     </a>
-    @if(auth()->user()?->hasRole(['admin', 'super-admin']))
+    @if(auth()->user()?->canManageInventory())
     <a href="#new-stock" onclick="document.getElementById('new-stock').open = true"
        class="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold px-4 py-2 rounded-lg flex items-center gap-2">
         <i class="fa-solid fa-plus"></i> Nouveau magasin
@@ -83,7 +83,7 @@
     @endif
 
     {{-- Nouveau magasin (admin / super-admin) --}}
-    @if(auth()->user()?->hasRole(['admin', 'super-admin']))
+    @if(auth()->user()?->canManageInventory())
     <details id="new-stock" class="bg-white rounded-xl shadow-sm border border-emerald-200" @if($errors->has('name') || $errors->has('location') || $stocks->isEmpty()) open @endif>
         <summary class="cursor-pointer px-4 py-3.5 font-semibold text-slate-800 flex items-center gap-2">
             <i class="fa-solid fa-plus-circle text-emerald-600"></i> Créer un magasin

@@ -60,7 +60,7 @@ class MobileModules
         foreach ($perms as $p) {
             $out[$p] = $user->can($p);
         }
-        $out['admin'] = $user->hasRole(['admin', 'super-admin']); // stock initial et inventaire
+        $out['admin'] = $user->canManageInventory(); // stock initial et inventaire
 
         return $out;
     }

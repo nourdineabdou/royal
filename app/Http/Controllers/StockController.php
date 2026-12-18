@@ -462,9 +462,9 @@ class StockController extends Controller
     private function ensureAdmin(): void
     {
         abort_unless(
-            auth()->user()?->hasRole(['admin', 'super-admin']),
+            auth()->user()?->canManageInventory(),
             403,
-            'Seul un administrateur peut ajuster le stock.'
+            'Vous n\'avez pas le droit d\'ajuster le stock.'
         );
     }
 
