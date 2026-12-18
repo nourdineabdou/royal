@@ -121,8 +121,7 @@ class CatalogController extends Controller
         }
         $product->forceFill(['validated_at' => now(), 'validated_by' => auth()->id()])->save();
 
-        $next = Product::where('is_active', true)->whereNull('validated_at')->where('id', '!=', $product->id)
-            ->orderByRaw('name <= ?', [$product->name])->orderBy('name')->first(['id', 'name']);
+        $next = $product->nextToReview();
 
         return response()->json([
             'message' => '« ' . $product->name . ' » est validé.',

@@ -2,6 +2,7 @@
     Une variante par marque.
     Téléphone : en-tête (photo, marque, « Variante n »), résumé lisible, crayon pour ouvrir les champs.
     Tablette / ordinateur : une ligne — marque | carton | contenant | calcul | actions — champs toujours visibles,
+    (très grand écran ; sinon carton et contenant côte à côte, pour que les valeurs restent lisibles),
     puis le seuil d'alerte de la variante (saisi en cartons, sinon en contenants, sinon en kg / L / pièces).
     Variables : $i (index ou « __I__ » pour le modèle), $v (données), $outerTypes, $innerTypes, $unitChoices, $defaultUnit, $OTHER.
 --}}
@@ -19,11 +20,11 @@
     <input type="hidden" name="{{ $nm('outer_pp') }}" value="{{ $f('outer_pp') }}">
     <input type="hidden" name="{{ $nm('inner_pp') }}" value="{{ $f('inner_pp') }}">
 
-    <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-[12rem_minmax(0,1fr)_minmax(0,1fr)_15rem_3rem] gap-3 p-3 sm:p-4 items-stretch">
+    <div class="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-[11rem_minmax(0,1fr)_minmax(0,1fr)_13rem_3rem] gap-3 p-3 sm:p-4 items-stretch">
 
         {{-- ── Marque : photo, nom, badge (en-tête sur téléphone) ── --}}
-        <div class="md:col-span-2 xl:col-span-1 flex xl:flex-col xl:justify-center items-center xl:items-start gap-3">
-            <label class="relative shrink-0 w-14 h-16 sm:w-16 sm:h-20 xl:w-24 xl:h-28 rounded-xl border-2 border-dashed border-slate-200 bg-slate-50 flex items-center justify-center cursor-pointer overflow-hidden hover:border-indigo-400" title="Photo de la variante">
+        <div class="lg:col-span-2 2xl:col-span-1 flex 2xl:flex-col 2xl:justify-center items-center 2xl:items-start gap-3">
+            <label class="relative shrink-0 w-14 h-16 sm:w-16 sm:h-20 2xl:w-24 2xl:h-28 rounded-xl border-2 border-dashed border-slate-200 bg-slate-50 flex items-center justify-center cursor-pointer overflow-hidden hover:border-indigo-400" title="Photo de la variante">
                 <img src="{{ $f('image_url') }}" alt="" class="variant-img absolute inset-0 w-full h-full object-contain bg-white {{ $f('image_url') ? '' : 'hidden' }}">
                 <span class="variant-noimg text-center text-[11px] text-slate-400 leading-tight {{ $f('image_url') ? 'hidden' : '' }}"><i class="fas fa-camera text-lg block mb-0.5"></i>Photo</span>
                 <input type="file" name="{{ $nm('image') }}" accept="image/*" class="variant-file hidden">
@@ -33,7 +34,7 @@
                        class="variant-brand w-full bg-transparent border border-transparent hover:border-gray-300 focus:border-indigo-400 focus:bg-white rounded-lg px-1.5 -mx-1.5 py-0.5 text-lg sm:text-xl font-bold text-slate-900 placeholder:text-slate-400 placeholder:font-semibold focus:outline-none {{ $errors->has("variants.$i.brand") ? '!border-red-500' : '' }}">
                 <span class="variant-badge inline-block mt-1 rounded-md bg-emerald-100 text-emerald-800 text-xs font-bold px-2 py-0.5">Variante <span class="variant-num"></span></span>
             </div>
-            <div class="hidden md:flex xl:hidden items-center gap-2 shrink-0">
+            <div class="hidden md:flex 2xl:hidden items-center gap-2 shrink-0">
                 <button type="button" class="v-focus-btn w-10 h-10 rounded-lg border border-indigo-200 text-indigo-600 hover:bg-indigo-50" title="Modifier la marque"><i class="fas fa-pen"></i></button>
                 <button type="button" class="variant-remove w-10 h-10 rounded-lg border border-red-200 text-red-600 hover:bg-red-50" title="Supprimer cette variante"><i class="fas fa-trash"></i></button>
             </div>
@@ -68,8 +69,8 @@
                     <button type="button" class="pkg-remove text-red-500 hover:text-red-700 text-xs px-1" title="Retirer"><i class="fas fa-xmark"></i></button>
                 </div>
                 <div class="p-2.5 space-y-2">
-                    <div class="grid grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-x-2 gap-y-2">
-                        <label class="text-xs font-semibold text-slate-600">Type :</label>
+                    <div class="space-y-1.5">
+                        <label class="block text-xs font-semibold text-slate-600">Type :</label>
                         <select name="{{ $nm($lvl . '_type') }}" data-lvl="{{ $lvl }}" class="pkg-type {{ $ctl }} {{ $err($lvl . '_type') }}" style="width:100%">
                             <option value="">{{ $none }}</option>
                             <option value="{{ $OTHER }}" @selected($type === $OTHER)>✏️ Autre (écrire un nouveau type)…</option>
@@ -78,8 +79,7 @@
                             @endforeach
                         </select>
 
-                        <span></span>
-                        <div class="-mt-1">
+                        <div>
                             <input type="text" name="{{ $nm($lvl . '_other') }}" maxlength="100" value="{{ $f($lvl . '_other') }}"
                                    placeholder="Nouveau type : {{ $lvl === 'outer' ? 'Palette, Plateau…' : 'Barquette, Brique…' }}"
                                    class="pkg-other {{ $type === $OTHER ? '' : 'hidden' }} {{ $ctl }} {{ $err($lvl . '_other') }}">
@@ -88,17 +88,17 @@
                             </button>
                         </div>
 
-                        <label class="pkg-detail text-xs font-semibold text-slate-600">Contenance :</label>
+                        <label class="pkg-detail block text-xs font-semibold text-slate-600">Contenance :</label>
                         <div class="pkg-detail min-w-0">
                             @if($lvl === 'outer')
                                 <div class="outer-by-count flex items-stretch border {{ $err('outer_count') }} rounded-lg bg-white overflow-hidden focus-within:ring-2 focus-within:ring-indigo-500">
                                     <input type="number" step="any" min="1" name="{{ $nm('outer_count') }}" inputmode="numeric" placeholder="12"
-                                           value="{{ $f('outer_count') }}" class="outer-count w-full min-w-0 px-2.5 py-2 text-sm sm:text-base focus:outline-none">
-                                    <span class="outer-count-suffix flex items-center bg-slate-50 px-2 text-xs font-semibold text-slate-600 whitespace-nowrap border-l border-gray-200">unités</span>
+                                           value="{{ $f('outer_count') }}" class="outer-count no-spin flex-1 w-0 min-w-[5.5rem] px-2.5 py-2 text-sm sm:text-base focus:outline-none">
+                                    <span class="outer-count-suffix min-w-0 max-w-[55%] truncate self-stretch leading-10 bg-slate-50 px-2 text-xs font-semibold text-slate-600 border-l border-gray-200">unités</span>
                                 </div>
                                 <div class="outer-by-qty flex items-stretch border {{ $err('outer_quantity') }} rounded-lg bg-white overflow-hidden focus-within:ring-2 focus-within:ring-indigo-500">
                                     <input type="number" step="any" min="0.001" name="{{ $nm('outer_quantity') }}" inputmode="decimal" placeholder="25"
-                                           value="{{ $f('outer_quantity') }}" class="outer-qty w-full min-w-0 px-2.5 py-2 text-sm sm:text-base focus:outline-none">
+                                           value="{{ $f('outer_quantity') }}" class="outer-qty no-spin flex-1 w-0 min-w-[5.5rem] px-2.5 py-2 text-sm sm:text-base focus:outline-none">
                                     <select name="{{ $nm('outer_unit') }}" class="pkg-unit outer-unit native-select bg-slate-50 px-2 text-sm font-semibold text-slate-700 focus:outline-none border-l border-gray-200">
                                         @foreach($unitChoices as $u)<option value="{{ $u }}" @selected(($f('outer_unit') ?: $defaultUnit) === $u)>{{ $unitLabel($u) }}</option>@endforeach
                                     </select>
@@ -106,7 +106,7 @@
                             @else
                                 <div class="flex items-stretch border {{ $err('inner_quantity') }} rounded-lg bg-white overflow-hidden focus-within:ring-2 focus-within:ring-indigo-500">
                                     <input type="number" step="any" min="0.001" name="{{ $nm('inner_quantity') }}" inputmode="decimal" placeholder="400"
-                                           value="{{ $f('inner_quantity') }}" class="inner-qty w-full min-w-0 px-2.5 py-2 text-sm sm:text-base focus:outline-none">
+                                           value="{{ $f('inner_quantity') }}" class="inner-qty no-spin flex-1 w-0 min-w-[5.5rem] px-2.5 py-2 text-sm sm:text-base focus:outline-none">
                                     <select name="{{ $nm('inner_unit') }}" class="pkg-unit inner-unit native-select bg-slate-50 px-2 text-sm font-semibold text-slate-700 focus:outline-none border-l border-gray-200">
                                         @foreach($unitChoices as $u)<option value="{{ $u }}" @selected(($f('inner_unit') ?: $defaultUnit) === $u)>{{ $unitLabel($u) }}</option>@endforeach
                                     </select>
@@ -118,7 +118,7 @@
                     <div class="pkg-detail">
                         <p class="text-[11px] font-semibold text-slate-600 mb-1">{{ $codeLabel }}</p>
                         <div class="flex items-stretch gap-1.5">
-                            <span class="flex items-center px-1.5 text-slate-700"><i class="fas fa-barcode text-lg"></i></span>
+                            <span class="hidden sm:flex items-center px-1 text-slate-700"><i class="fas fa-barcode text-lg"></i></span>
                             <input type="text" name="{{ $nm($lvl . '_barcode') }}" data-bc-cam="1" inputmode="numeric" maxlength="64" autocomplete="off"
                                    placeholder="Scanner ou taper" value="{{ $f($lvl . '_barcode') }}"
                                    class="pkg-barcode flex-1 min-w-0 px-2.5 py-2 border {{ $err($lvl . '_barcode') }} rounded-lg bg-white font-mono text-sm sm:text-base focus:outline-none focus:ring-2 focus:ring-indigo-500">
@@ -133,27 +133,27 @@
         @endforeach
 
         {{-- ── Calcul automatique (barre sur téléphone, bloc sur ordinateur) ── --}}
-        <div class="v-calc md:col-span-2 xl:col-span-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 flex md:flex-col items-center justify-between md:justify-center gap-2 md:text-center">
+        <div class="v-calc lg:col-span-2 2xl:col-span-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 flex md:flex-col items-center justify-between md:justify-center gap-2 md:text-center">
             <p class="hidden md:block font-bold text-slate-900 text-sm"><i class="fas fa-calculator mr-1.5 text-emerald-600"></i>Calcul automatique</p>
             <p class="text-sm sm:text-base text-slate-900 min-w-0"><i class="fas fa-calculator mr-1.5 text-emerald-600 md:hidden"></i><span class="calc-line"></span></p>
             <p class="calc-total shrink-0 rounded-lg bg-green-600 text-white text-xl md:text-2xl font-extrabold px-3 md:px-5 py-1 md:py-1.5"></p>
         </div>
 
         {{-- ── Actions (tablette / ordinateur) ── --}}
-        <div class="hidden xl:flex xl:flex-col items-center justify-center gap-2">
+        <div class="hidden 2xl:flex 2xl:flex-col items-center justify-center gap-2">
             <button type="button" class="v-focus-btn w-10 h-10 rounded-lg border border-indigo-200 text-indigo-600 hover:bg-indigo-50" title="Modifier la marque"><i class="fas fa-pen"></i></button>
             <button type="button" class="variant-remove w-10 h-10 rounded-lg border border-red-200 text-red-600 hover:bg-red-50" title="Supprimer cette variante"><i class="fas fa-trash"></i></button>
         </div>
 
         {{-- ── Seuil d'alerte de cette variante ── --}}
-        <div class="v-field max-md:hidden md:col-span-2 xl:col-span-5 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div class="v-field max-md:hidden lg:col-span-2 2xl:col-span-5 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-2">
             <label for="min-{{ $i }}" class="text-sm font-bold text-slate-800 whitespace-nowrap">
                 <i class="fas fa-bell text-amber-600 mr-1.5"></i>Seuil d'alerte <span class="font-normal text-slate-500">(achat)</span>
             </label>
             <div class="flex items-stretch border {{ $err('min_count') }} rounded-lg bg-white overflow-hidden focus-within:ring-2 focus-within:ring-indigo-500 w-full sm:w-56">
                 <input type="number" step="any" min="0" id="min-{{ $i }}" name="{{ $nm('min_count') }}" inputmode="decimal" placeholder="Ex : 3"
-                       value="{{ $f('min_count') }}" class="v-min w-full min-w-0 px-2.5 py-2 text-sm sm:text-base focus:outline-none">
-                <span class="v-min-unit flex items-center bg-slate-50 px-2.5 text-sm font-semibold text-slate-600 whitespace-nowrap border-l border-gray-200"></span>
+                       value="{{ $f('min_count') }}" class="v-min no-spin flex-1 w-0 min-w-[5.5rem] px-2.5 py-2 text-sm sm:text-base focus:outline-none">
+                <span class="v-min-unit min-w-0 max-w-[55%] truncate self-stretch leading-10 bg-slate-50 px-2.5 text-sm font-semibold text-slate-600 border-l border-gray-200"></span>
             </div>
             <p class="v-min-help text-sm text-slate-600 min-w-0"></p>
         </div>

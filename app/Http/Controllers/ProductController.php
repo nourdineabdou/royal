@@ -66,13 +66,18 @@ class ProductController extends Controller
         $this->perm('products.edit');
         $product->load('unit', 'productPackagings.packaging');
 
-        return view('parameters.products.edit', $this->catalog->formData($product));
+        return view('parameters.products.edit', $this->catalog->formData($product) + ['nextProduct' => $product->nextToReview()]);
     }
 
     public function update(Request $request, Product $product)
     {
         $this->perm('products.edit');
-        $this->catalog->save($request, $product);
+        $product = $this->catalog->save($request, $product);
+
+        // « Enregistrer et modifier le suivant »
+        if ($next = Product::find($request->integer('next_product'))) {
+            return redirect()->route('purchases.products.edit', $next)->with('success', '« ' . $product->name . ' » enregistré. Produit suivant : ' . $next->name . '.');
+        }
 
         return redirect()->route('purchases.products.edit', $product)->with('success', 'Modifications enregistrées.');
     }

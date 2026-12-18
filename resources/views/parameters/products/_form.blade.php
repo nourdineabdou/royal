@@ -26,12 +26,23 @@
     $infoOpen = !$product || $errors->hasAny(['name', 'product_category_id', 'unit_id', 'sale_price']);
 @endphp
 
-<div class="max-w-7xl mx-auto pb-28 md:pb-6 space-y-3 sm:space-y-4">
+<style>
+    /* Les flèches des champs nombre prennent la place de la valeur : on les retire */
+    .no-spin { -moz-appearance: textfield; appearance: textfield; }
+    .no-spin::-webkit-inner-spin-button, .no-spin::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+</style>
+<div class="max-w-7xl mx-auto pb-36 md:pb-6 space-y-3 sm:space-y-4">
     <div class="flex items-center gap-3">
         <a href="{{ route('purchases.products.index') }}" class="w-10 h-10 shrink-0 rounded-xl bg-white shadow-sm border border-gray-100 flex items-center justify-center text-indigo-600" aria-label="Retour">
             <i class="fas fa-arrow-left"></i>
         </a>
         <h1 class="text-xl sm:text-3xl font-extrabold text-slate-900 leading-tight">{{ $title }}</h1>
+        @if($nextProduct ?? null)
+            <a href="{{ route('purchases.products.edit', $nextProduct) }}" title="Passer au produit suivant sans enregistrer : {{ $nextProduct->name }}"
+               class="ml-auto min-w-0 inline-flex items-center gap-2 px-3 sm:px-4 py-2.5 rounded-xl bg-white border border-gray-200 shadow-sm text-indigo-700 font-semibold text-sm hover:bg-indigo-50">
+                <span class="hidden sm:inline truncate max-w-[16rem]">Passer au suivant : {{ $nextProduct->name }}</span><span class="sm:hidden">Suivant</span><i class="fas fa-arrow-right"></i>
+            </a>
+        @endif
     </div>
 
     @if($errors->any())
@@ -143,12 +154,18 @@
         </section>
 
         {{-- ── Enregistrer : fixé en bas sur téléphone ──────────────────── --}}
-        <div class="fixed md:static bottom-0 inset-x-0 z-40 bg-white/95 md:bg-transparent backdrop-blur md:backdrop-blur-none border-t md:border-0 border-gray-200 p-3 md:p-0 flex gap-3 md:justify-between"
+        <div class="fixed md:static bottom-0 inset-x-0 z-40 bg-white/95 md:bg-transparent backdrop-blur md:backdrop-blur-none border-t md:border-0 border-gray-200 p-3 md:p-0 flex flex-col sm:flex-row gap-2 sm:gap-3"
              style="padding-bottom: max(.75rem, env(safe-area-inset-bottom))">
-            <a href="{{ route('purchases.products.index') }}" class="hidden md:inline-block px-8 py-3 rounded-xl bg-white border border-gray-300 text-gray-700 font-semibold text-center">Annuler</a>
+            <a href="{{ route('purchases.products.index') }}" class="hidden md:inline-block md:mr-auto px-8 py-3 rounded-xl bg-white border border-gray-300 text-gray-700 font-semibold text-center">Annuler</a>
             <button type="submit" class="flex-1 md:flex-none md:px-10 py-3.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white font-bold text-base">
                 <i class="fas fa-floppy-disk mr-2"></i>{{ $submitLabel }}
             </button>
+            @if($nextProduct ?? null)
+                <button type="submit" name="next_product" value="{{ $nextProduct->id }}" title="Suivant : {{ $nextProduct->name }}"
+                        class="flex-1 md:flex-none md:px-8 py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-base">
+                    Enregistrer et modifier le suivant<i class="fas fa-arrow-right ml-2"></i>
+                </button>
+            @endif
         </div>
     </form>
 </div>

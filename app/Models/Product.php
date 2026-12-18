@@ -42,6 +42,17 @@ class Product extends Model
             ->when($keep, fn ($w) => $w->orWhereIn('products.id', $keep)));
     }
 
+    /**
+     * Produit suivant à vérifier (actif, pas encore validé), par ordre alphabétique après celui-ci ;
+     * à la fin de la liste on reprend au début. null s'il n'en reste aucun.
+     */
+    public function nextToReview(): ?self
+    {
+        return self::where('is_active', true)->whereNull('validated_at')->where('id', '!=', $this->id)
+            ->orderByRaw('(name < ? OR (name = ? AND id < ?))', [$this->name, $this->name, $this->id])
+            ->orderBy('name')->orderBy('id')->first(['id', 'name']);
+    }
+
     public function validator()
     {
         return $this->belongsTo(User::class, 'validated_by');
