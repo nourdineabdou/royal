@@ -140,7 +140,7 @@ class KitchenController extends Controller
         $user = auth()->user();
         $out = [
             'kitchens'     => KitchenRequest::knownKitchens(),
-            'last_kitchen' => KitchenRequest::where('requested_by', $user->id)->latest()->value('kitchen'),
+            'last_kitchen' => KitchenRequest::defaultKitchenFor($user),
         ];
         if ($user->can('kitchen.requests.prepare')) {
             $stocks = Stock::orderBy('name')->get(['id', 'name']);

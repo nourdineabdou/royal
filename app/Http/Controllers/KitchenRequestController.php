@@ -61,7 +61,7 @@ class KitchenRequestController extends Controller
 
         $catalog = ScanCatalog::all();
         $kitchens = KitchenRequest::knownKitchens();
-        $lastKitchen = KitchenRequest::where('requested_by', auth()->id())->latest()->value('kitchen');
+        $lastKitchen = KitchenRequest::defaultKitchenFor(auth()->user());
 
         return view('kitchen.create', compact('catalog', 'kitchens', 'lastKitchen'));
     }

@@ -376,6 +376,8 @@ class PermissionSeeder extends Seeder
             'stock.view', 'stock.movements.view', 'stock.movements.all',
             // Sorties vers les cuisines : approuve (et corrige au besoin) avant la remise au cuisinier
             'kitchen.requests.approve',
+            // … et peut préparer lui-même une demande, comme le magasinier (le chef valide la réception)
+            'kitchen.requests.prepare',
         ]);
         // ── Magasinier : entrées (réceptions BL uniquement) et sorties de stock ─
         // Pas de création de commande, ni facture, ni paiement.

@@ -217,8 +217,8 @@ class KitchenRequestService
             }
 
             $kr = KitchenRequest::create([
-                // Cuisine : celle saisie, sinon la dernière utilisée par ce cuisinier, sinon « Cuisine »
-                'kitchen'      => trim((string) ($data['kitchen'] ?? '')) ?: (KitchenRequest::where('requested_by', $data['receiver_id'])->whereNotNull('kitchen')->latest()->value('kitchen') ?: 'Cuisine'),
+                // Cuisine : celle saisie, sinon celle du cuisinier (dernière utilisée ou son site), sinon « Cuisine »
+                'kitchen'      => trim((string) ($data['kitchen'] ?? '')) ?: (KitchenRequest::defaultKitchenFor(User::find($data['receiver_id'])) ?: 'Cuisine'),
                 'stock_id'     => $stockId,
                 'needed_on'    => $data['needed_on'] ?? null,
                 'notes'        => $data['notes'] ?? null,

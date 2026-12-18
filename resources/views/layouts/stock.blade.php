@@ -123,7 +123,6 @@
                 @if($__toApproveKr)<span class="ml-auto bg-white text-violet-700 text-[11px] font-bold px-2 py-0.5 rounded-full">{{ $__toApproveKr }}</span>@endif
             </a>
             @endcan
-            @can('stock.products.adjust')
             @can('kitchen.requests.prepare')
             <a href="{{ route('stock.kitchen-requests.index') }}"
                class="sidebar-link {{ request()->routeIs('stock.kitchen-requests.*') ? 'active' : '' }}">
@@ -132,6 +131,7 @@
                 @if($__pendingKr)<span class="ml-auto bg-white text-emerald-700 text-[11px] font-bold px-2 py-0.5 rounded-full">{{ $__pendingKr }}</span>@endif
             </a>
             @endcan
+            @can('stock.products.adjust')
             <a href="{{ route('stock.scan') }}"
                class="sidebar-link {{ request()->routeIs('stock.scan') ? 'active' : '' }}">
                 <i class="fa-solid fa-barcode"></i> Scanner une sortie

@@ -187,6 +187,29 @@ class KitchenRequest extends Model
             ->all();
     }
 
+    /**
+     * Cuisine proposée pour un cuisinier : la dernière de ses demandes, sinon celle de son site
+     * (s'il n'en a qu'un) — « PERSONNEL BMI » → « Cuisine BMI ».
+     */
+    public static function defaultKitchenFor(?User $user): ?string
+    {
+        if (!$user) {
+            return null;
+        }
+        $last = static::where('requested_by', $user->id)->whereNotNull('kitchen')->latest()->value('kitchen');
+        if ($last) {
+            return $last;
+        }
+        $sites = $user->sites()->where('sites.status', 'active')->pluck('name');
+        if (!$user->hasRole('cuisinier') || $sites->count() !== 1) {
+            return null;
+        }
+        $site = trim(preg_replace('/^PERSONNEL\s+/iu', '', $sites->first()));
+
+        // Dans les fiches RH, le site TCN s'appelle « PERSONNEL PORT »
+        return 'Cuisine ' . ($site === 'PORT' ? 'TCN' : $site);
+    }
+
     /** Cuisines déjà utilisées (suggestions). */
     public static function knownKitchens(): array
     {
